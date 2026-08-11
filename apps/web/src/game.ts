@@ -17,21 +17,21 @@ export const TOTAL_ROUNDS = 8
 export const PLAYER_TOTAL = 9
 
 export const PHASE_LABELS: Record<PhaseKind, string> = {
-  lobby: 'LOBBY',
-  forecast: 'FORECAST DESK',
-  final: 'WAR ROOM',
-  switch: 'THE TALLY',
-  replay: 'FRONT PAGE',
+  lobby: 'THE TABLE',
+  forecast: 'READ THE ROOM',
+  final: 'COMMIT',
+  switch: 'THE TWIST',
+  replay: 'THE REVEAL',
   finished: 'FINALE',
 }
 
-export const PHASE_BANNERS: Record<PhaseKind, { readonly title: string; readonly subline: string }> = {
-  lobby: { title: 'SEAT CLAIM PHASE', subline: 'HOLD FOR HOST LOCK' },
-  forecast: { title: 'FORECAST DESK PHASE', subline: 'PUBLIC CALL SEALED ON SUBMIT' },
-  final: { title: 'FINAL VOTE LOCK PHASE', subline: 'PRIVATE SIDE · WAGER CARRIED' },
-  switch: { title: 'PRE-SWITCH TALLY PHASE', subline: 'COUNTS ONLY · NO NAMES' },
-  replay: { title: 'ROUND RESOLUTION PHASE', subline: 'PRESS ROOM EXTRA' },
-  finished: { title: 'MATCH ARCHIVE PHASE', subline: 'FULL REPLAY UNSEALED' },
+export const BEATS: Record<PhaseKind, { readonly number: number; readonly name: string } | null> = {
+  lobby: null,
+  forecast: { number: 1, name: 'READ THE ROOM' },
+  final: { number: 2, name: 'COMMIT' },
+  switch: { number: 3, name: 'THE TWIST' },
+  replay: { number: 4, name: 'THE REVEAL' },
+  finished: null,
 }
 
 export function displayNameFor(players: readonly PublicPlayer[], playerId: string): string {

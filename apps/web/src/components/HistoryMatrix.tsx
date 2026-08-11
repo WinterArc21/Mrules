@@ -5,14 +5,14 @@ function resultFor(results: readonly ResolvedPlayerResult[], playerId: string): 
   return results.find((result) => result.playerId === playerId)
 }
 
-function resultMark(result: ResolvedPlayerResult | undefined, revealHidden: boolean): string {
+function resultMark(result: ResolvedPlayerResult | undefined): string {
   if (result === undefined) {
     return '—'
   }
-  if (result.effectiveSide === 'hidden' && !revealHidden) {
+  if (result.effectiveSide === 'hidden') {
     return 'HID'
   }
-  return fromWireSide(result.effectiveSide === 'hidden' ? 'yes' : result.effectiveSide)
+  return fromWireSide(result.effectiveSide)
 }
 
 function playerRank(state: SafeState, playerId: string, fallback: number): number {
@@ -20,9 +20,8 @@ function playerRank(state: SafeState, playerId: string, fallback: number): numbe
   return ranking?.find((standing) => standing.playerId === playerId)?.rank ?? fallback
 }
 
-export function HistoryMatrix({ state, revealHidden = false, title = 'PAST ROUND TRACES' }: {
+export function HistoryMatrix({ state, title = 'PAST ROUND TRACES' }: {
   readonly state: SafeState
-  readonly revealHidden?: boolean
   readonly title?: string
 }): React.JSX.Element {
   const players = orderedPlayersFor(state)
@@ -43,7 +42,7 @@ export function HistoryMatrix({ state, revealHidden = false, title = 'PAST ROUND
           </thead>
           <tbody>
             {players.map((player, index) => (
-              <HistoryRow key={player.playerId} state={state} player={player} index={index} rounds={rounds} revealHidden={revealHidden} />
+              <HistoryRow key={player.playerId} state={state} player={player} index={index} rounds={rounds} />
             ))}
             {players.length === 0 ? <tr><td colSpan={2 + rounds.length}>No resolved rounds yet.</td></tr> : null}
           </tbody>
@@ -58,12 +57,11 @@ export function HistoryMatrix({ state, revealHidden = false, title = 'PAST ROUND
   )
 }
 
-function HistoryRow({ state, player, index, rounds, revealHidden }: {
+function HistoryRow({ state, player, index, rounds }: {
   readonly state: SafeState
   readonly player: PublicPlayer
   readonly index: number
   readonly rounds: readonly number[]
-  readonly revealHidden: boolean
 }): React.JSX.Element {
   return (
     <tr className={player.playerId === state.self.playerId ? 'is-self' : ''} data-testid="replay-row" data-player-id={player.playerId} data-rank={String(playerRank(state, player.playerId, index + 1))}>
@@ -75,7 +73,7 @@ function HistoryRow({ state, player, index, rounds, revealHidden }: {
       {rounds.map((roundNumber) => {
         const round = state.public.resolvedHistory.find((candidate) => candidate.round === roundNumber)
         const result = resultFor(round?.results ?? [], player.playerId)
-        const mark = resultMark(result, revealHidden)
+        const mark = resultMark(result)
         const score = result === undefined ? '' : result.scoreGain > 0 ? ` +${result.scoreGain}` : ''
         return (
           <td

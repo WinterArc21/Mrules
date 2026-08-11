@@ -1,31 +1,38 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { GameChrome } from './components/GameChrome'
+import { FlipReveal } from './components/FlipReveal'
+import { Primer } from './components/Primer'
 import { DemoClient } from './demo'
-import { phaseAnnouncement, PHASE_LABELS } from './game'
+import { forecastTallyFor, phaseAnnouncement, PHASE_LABELS } from './game'
 import { fromWireSide, type DisplaySide, type PhaseKind, type SafeState, type SessionCommand } from './protocol'
 import { SessionClient, type ClientSnapshot, type SessionClientLike } from './transport'
+import { Breather } from './screens/Breather'
+import { Commit } from './screens/Commit'
 import { Finale } from './screens/Finale'
-import { ForecastDesk } from './screens/ForecastDesk'
-import { FrontPage } from './screens/FrontPage'
+import { Landing } from './screens/Landing'
 import { Lobby } from './screens/Lobby'
-import { TheTally } from './screens/TheTally'
-import { WarRoom } from './screens/WarRoom'
+import { Read } from './screens/Read'
+import { Reveal } from './screens/Reveal'
+import { Twist } from './screens/Twist'
 import type { ScreenActions } from './screens/types'
 import './styles.css'
 
-function connectionLabel(status: ClientSnapshot['status']): string {
-  switch (status) {
-    case 'online':
-      return 'LIVE'
-    case 'connecting':
-      return 'OPENING'
-    case 'reconnecting':
-      return 'RECONNECTING'
-    case 'offline':
-      return 'OFFLINE'
-    case 'idle':
-      return 'LOCAL'
+const PRIMER_SEEN_KEY = 'minority-rule.primer.v1'
+
+function primerSeen(): boolean {
+  try {
+    return window.localStorage.getItem(PRIMER_SEEN_KEY) !== null
+  } catch {
+    return true
+  }
+}
+
+function markPrimerSeen(): void {
+  try {
+    window.localStorage.setItem(PRIMER_SEEN_KEY, 'seen')
+  } catch {
+    // Private browsing can block storage. The primer stays manually openable.
   }
 }
 
@@ -45,6 +52,8 @@ function App(): React.JSX.Element {
   const [displayName, setDisplayName] = useState('')
   const [sessionCode, setSessionCode] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
+  const [primerOpen, setPrimerOpen] = useState(false)
+  const primerAutoShown = useRef(false)
 
   useEffect(() => {
     client.connect()
@@ -56,13 +65,25 @@ function App(): React.JSX.Element {
     }
   }, [snapshot.state])
 
+  useEffect(() => {
+    if (snapshot.state?.phase.kind === 'lobby' && !primerAutoShown.current && !primerSeen()) {
+      primerAutoShown.current = true
+      setPrimerOpen(true)
+    }
+  }, [snapshot.state?.phase.kind])
+
+  function closePrimer(): void {
+    setPrimerOpen(false)
+    markPrimerSeen()
+  }
+
   async function createSession(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
     setFormError(null)
     try {
       await client.createSession(displayName)
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not create the session.')
+      setFormError(error instanceof Error ? error.message : 'Could not create the match.')
     }
   }
 
@@ -72,7 +93,7 @@ function App(): React.JSX.Element {
     try {
       await client.joinSession(sessionCode, displayName)
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not join the session.')
+      setFormError(error instanceof Error ? error.message : 'Could not join the match.')
     }
   }
 
@@ -80,130 +101,88 @@ function App(): React.JSX.Element {
     <div className="app-root">
       <div className="sr-only" aria-live="polite" aria-atomic="true">{phaseAnnouncement(snapshot.state)}</div>
       {snapshot.state === null ? (
-        <SessionEntry
-          demoMode={demoMode}
+        <Landing
+          status={snapshot.status}
+          error={formError ?? snapshot.error}
           displayName={displayName}
           sessionCode={sessionCode}
-          error={formError ?? snapshot.error}
-          status={snapshot.status}
           onDisplayNameChange={setDisplayName}
           onSessionCodeChange={setSessionCode}
-          onCreate={createSession}
-          onJoin={joinSession}
+          onCreate={(event) => void createSession(event)}
+          onJoin={(event) => void joinSession(event)}
+          onShowPrimer={() => setPrimerOpen(true)}
         />
       ) : (
-        <GameShell client={client} snapshot={snapshot} demoMode={demoMode} />
+        <LiveGame
+          client={client}
+          snapshot={snapshot}
+          demoMode={demoMode}
+          state={snapshot.state}
+          onShowPrimer={() => setPrimerOpen(true)}
+        />
       )}
+      {primerOpen ? <Primer onClose={closePrimer} /> : null}
     </div>
   )
 }
 
-interface SessionEntryProps {
-  readonly demoMode: boolean
-  readonly displayName: string
-  readonly sessionCode: string
-  readonly error: string | null
-  readonly status: ClientSnapshot['status']
-  readonly onDisplayNameChange: (value: string) => void
-  readonly onSessionCodeChange: (value: string) => void
-  readonly onCreate: (event: FormEvent<HTMLFormElement>) => void
-  readonly onJoin: (event: FormEvent<HTMLFormElement>) => void
-}
-
-function SessionEntry({
-  demoMode,
-  displayName,
-  sessionCode,
-  error,
-  status,
-  onDisplayNameChange,
-  onSessionCodeChange,
-  onCreate,
-  onJoin,
-}: SessionEntryProps): React.JSX.Element {
-  return (
-    <main className="lobby-screen page-texture">
-      <div className="sheet-frame entry-sheet">
-        <div className="reg-mark reg-tl" aria-hidden="true" />
-        <div className="reg-mark reg-tr" aria-hidden="true" />
-        <div className="reg-mark reg-bl" aria-hidden="true" />
-        <div className="reg-mark reg-br" aria-hidden="true" />
-        <header className="lobby-masthead">
-          <div className="press-brand">
-            <span className="press-org">REFERENDUM PRESS / CONTROL ROOM</span>
-            <div className="press-title">MINORITY RULE</div>
-            <p className="press-tagline">A GAME OF CONTROL, CONVICTION, AND THE NARROWEST MARGINS.</p>
-          </div>
-          <div className="connection-readout"><span className={`status-dot status-${status}`} aria-hidden="true" />{connectionLabel(status)}</div>
-        </header>
-        <section className="lobby-hero" aria-labelledby="entry-title">
-          <div className="section-kicker">REAL-TIME MINORITY RULE / 09 SEATS / 08 ROUNDS</div>
-          <h1 id="entry-title">Pick the side<br /><em>no one picks.</em></h1>
-          <p className="hero-copy">Nine traces. One minority. The field does not forgive a late read.</p>
-        </section>
-        <section className="lobby-entry" aria-label="Session entry">
-          <div className="entry-column"><form onSubmit={onCreate} className="entry-form">
-            <label htmlFor="display-name">Display name</label>
-            <input id="display-name" value={displayName} onChange={(event) => onDisplayNameChange(event.target.value)} maxLength={64} autoComplete="nickname" placeholder="YOUR TRACE" required />
-            <button className="action-button action-primary" type="submit" disabled={demoMode}><span>{demoMode ? 'DEMO CHANNEL ACTIVE' : 'CREATE SESSION'}</span><span aria-hidden="true">→</span></button>
-          </form></div>
-          <div className="entry-rule" aria-hidden="true"><span>OR</span></div>
-          <div className="entry-column"><form onSubmit={onJoin} className="entry-form">
-            <label htmlFor="session-code">Session code</label>
-            <input id="session-code" value={sessionCode} onChange={(event) => onSessionCodeChange(event.target.value)} maxLength={128} autoCapitalize="none" placeholder="PASTE CODE" disabled={demoMode} />
-            <button className="action-button action-secondary" type="submit" disabled={demoMode}><span>JOIN SESSION</span><span aria-hidden="true">→</span></button>
-          </form></div>
-        </section>
-        {demoMode ? <div className="demo-strip" role="status"><span className="signal-chip">LOCAL DEMO</span><span>Real HTTP / WebSocket transport stays the default. Remove <code>?demo=1</code> to connect.</span></div> : null}
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
-        <footer className="lobby-footer">
-          <span>PROTOCOL / V1</span>
-          <span>FORECAST → FINAL → SWITCH → RESOLUTION</span>
-          <span>NO PARTIAL REVEALS</span>
-        </footer>
-        <div className="colophon entry-colophon" aria-label="Print colophon">
-          <div className="color-chips grayscale" aria-hidden="true"><i /><i /><i /><i /><i /></div>
-          <p>MINORITY RULE | © 2025 REFERENDUM PRESS GAMES | VER. 1.0.0 | PRINTED IN THE CONTROL ROOM</p>
-          <div className="color-chips cmyk" aria-hidden="true"><i /><i /><i /><i /></div>
-        </div>
-      </div>
-    </main>
-  )
-}
-
-interface GameShellProps {
+interface LiveGameProps {
   readonly client: SessionClientLike
   readonly snapshot: ClientSnapshot
   readonly demoMode: boolean
+  readonly state: SafeState
+  readonly onShowPrimer: () => void
 }
 
-function GameShell({ client, snapshot, demoMode }: GameShellProps): React.JSX.Element {
-  if (snapshot.state === null) {
-    return <div className="sr-only">Waiting for game state.</div>
-  }
-  return <LiveGame client={client} snapshot={snapshot} demoMode={demoMode} state={snapshot.state} />
-}
-
-function LiveGame({ client, snapshot, demoMode, state }: GameShellProps & { readonly state: SafeState }): React.JSX.Element {
+function LiveGame({ client, snapshot, demoMode, state, onShowPrimer }: LiveGameProps): React.JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null)
   const [forecastSide, setForecastSide] = useState<DisplaySide>('A')
   const [wager, setWager] = useState(1)
   const [finalSide, setFinalSide] = useState<DisplaySide>('A')
   const [useHide, setUseHide] = useState(false)
   const [useSwitch, setUseSwitch] = useState(false)
+
+  // Client-side theater: the forecast flip on entry to COMMIT (design 5.5).
+  const [flipKey, setFlipKey] = useState<string | null>(null)
+  const seenFlipKey = useRef<string | null>(null)
+
+  // The Reveal → Breather beat inside the replay phase.
+  const [revealDoneKey, setRevealDoneKey] = useState<string | null>(null)
+
+  // Derived Reveal preview: the current server jumps replay → forecast while
+  // the resolved round is still fresh. Show the front page briefly anyway.
   const [replayPreviewKey, setReplayPreviewKey] = useState<string | null>(null)
   const seenReplayKey = useRef<string | null>(null)
 
   useEffect(() => {
+    if (state.phase.kind === 'final' && state.phase.phaseId !== seenFlipKey.current) {
+      const key = state.phase.phaseId
+      seenFlipKey.current = key
+      setFlipKey(key)
+      const timer = window.setTimeout(() => setFlipKey((current) => (current === key ? null : current)), 2_200)
+      return () => window.clearTimeout(timer)
+    }
+    if (state.phase.kind !== 'final') {
+      setFlipKey(null)
+    }
+    return undefined
+  }, [state.phase.kind, state.phase.phaseId])
+
+  useEffect(() => {
     const latest = state.public.resolvedHistory[state.public.resolvedHistory.length - 1]
+    if (state.phase.kind === 'replay') {
+      // The replay phase shows the front page natively; never preview this round again.
+      seenReplayKey.current = latest?.phaseId ?? seenReplayKey.current
+      return undefined
+    }
     if (state.phase.kind === 'forecast' && latest?.replayStatus === 'in-progress' && latest.phaseId !== seenReplayKey.current) {
       const key = latest.phaseId
       seenReplayKey.current = key
       setReplayPreviewKey(key)
-      const timer = window.setTimeout(() => setReplayPreviewKey((current) => current === key ? null : current), 4_500)
+      const timer = window.setTimeout(() => setReplayPreviewKey((current) => (current === key ? null : current)), 4_500)
       return () => window.clearTimeout(timer)
     }
-    if (state.phase.kind !== 'forecast' && state.phase.kind !== 'replay') {
+    if (state.phase.kind !== 'forecast') {
       setReplayPreviewKey(null)
     }
     return undefined
@@ -223,7 +202,7 @@ function LiveGame({ client, snapshot, demoMode, state }: GameShellProps & { read
   function send(command: SessionCommand): void {
     setActionError(null)
     if (!client.sendCommand(command)) {
-      setActionError('The action is not ready for this phase. Wait for the next state.')
+      setActionError('That action is not open right now. Wait a moment.')
     }
   }
 
@@ -263,29 +242,51 @@ function LiveGame({ client, snapshot, demoMode, state }: GameShellProps & { read
     onUseHide: setUseHide,
     onUseSwitch: setUseSwitch,
     onSend: send,
+    onShowPrimer,
   }
 
-  const derivedReplay = replayPreviewKey !== null && state.phase.kind === 'forecast'
-  const visiblePhase: PhaseKind = derivedReplay ? 'replay' : state.phase.kind
+  const derivedReveal = replayPreviewKey !== null && state.phase.kind === 'forecast'
+  const visiblePhase: PhaseKind = derivedReveal ? 'replay' : state.phase.kind
 
   function screen(): React.JSX.Element {
     switch (visiblePhase) {
       case 'lobby':
         return <Lobby state={state} actions={actions} />
       case 'forecast':
-        return <ForecastDesk state={state} actions={actions} />
+        return <Read state={state} actions={actions} />
       case 'final':
-        return <WarRoom state={state} actions={actions} />
+        return flipKey !== null
+          ? <FlipReveal tally={forecastTallyFor(state)} />
+          : <Commit state={state} actions={actions} />
       case 'switch':
-        return <TheTally state={state} actions={actions} />
+        return <Twist state={state} actions={actions} />
       case 'replay':
-        return <FrontPage state={state} actions={actions} demoMode={demoMode} />
+        if (derivedReveal) {
+          return <Reveal state={state} onContinue={() => setReplayPreviewKey(null)} />
+        }
+        return revealDoneKey === state.phase.phaseId
+          ? <Breather state={state} actions={actions} demoMode={demoMode} />
+          : <Reveal state={state} onContinue={() => setRevealDoneKey(state.phase.phaseId)} />
       case 'finished':
         return <Finale state={state} actions={actions} />
     }
   }
 
-  return <div tabIndex={-1} onKeyDown={handleKeyDown}><GameChrome state={state} status={snapshot.status} error={snapshot.error} demoMode={demoMode} onExit={client.reset} {...(derivedReplay ? { displayPhase: 'replay' as const } : {})} {...(replayPreviewKey === null ? {} : { displayPhaseId: replayPreviewKey })}>{screen()}</GameChrome></div>
+  return (
+    <div tabIndex={-1} onKeyDown={handleKeyDown}>
+      <GameChrome
+        state={state}
+        status={snapshot.status}
+        error={snapshot.error}
+        demoMode={demoMode}
+        onExit={client.reset}
+        {...(derivedReveal ? { displayPhase: 'replay' as const } : {})}
+        {...(replayPreviewKey === null ? {} : { displayPhaseId: replayPreviewKey })}
+      >
+        {screen()}
+      </GameChrome>
+    </div>
+  )
 }
 
 export default App

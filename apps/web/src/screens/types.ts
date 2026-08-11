@@ -18,6 +18,7 @@ export interface ScreenActions {
   readonly onUseHide: (value: boolean) => void
   readonly onUseSwitch: (value: boolean) => void
   readonly onSend: (command: SessionCommand) => void
+  readonly onShowPrimer: () => void
 }
 
 export interface ScreenProps {
