@@ -26,7 +26,10 @@ export function StandingsTable({ state, title = 'STANDINGS' }: { readonly state:
               role="row"
             >
               <span className="standing-rank">{String(standing.rank).padStart(2, '0')}</span>
-              <span className="standing-seat" title={displayNameFor(state.public.players, standing.playerId)}>{displayNameFor(state.public.players, standing.playerId)}</span>
+              <span className="standing-seat" title={displayNameFor(state.public.players, standing.playerId)}>
+                <i className="seat-trace-dot" aria-hidden="true" />
+                {displayNameFor(state.public.players, standing.playerId)}
+              </span>
               <strong className="standing-score">{standing.score}</strong>
               <span className="standing-tokens">{standing.tokens}t</span>
             </div>

@@ -26,7 +26,7 @@ export function ForecastDesk({ state, actions }: ScreenProps): React.JSX.Element
             <WagerControl value={actions.wager} maximum={state.self.tokens} onChange={actions.onWager} label="ROUND WAGER" />
             <Readiness label="FORECASTS IN" count={count} accent="blue" />
             <button className="action-button action-primary forecast-submit" type="button" onClick={() => actions.onSend({ name: 'forecast.submit', payload: { side: toWireSide(actions.forecastSide), wager: actions.wager } })}>
-              <span>SUBMIT FORECAST</span><span aria-hidden="true">↗</span>
+              <span>SUBMIT FORECAST</span><span aria-hidden="true">→</span>
             </button>
             {actions.actionError ? <p className="action-error" role="alert">{actions.actionError}</p> : null}
           </div>
@@ -40,6 +40,7 @@ export function ForecastDesk({ state, actions }: ScreenProps): React.JSX.Element
           {pending ? <p>Waiting for the field. You cannot see a partial reveal.</p> : <p>Choose A or B. Your wager is set with this forecast and carried into the War Room.</p>}
         </div>
         {tally !== undefined ? <ForecastTally tally={tally} /> : <div className="desk-footnote">NO PARTIAL FORECAST REVEALS</div>}
+        <div className="minority-wins-block inline">MINORITY WINS.</div>
       </aside>
     </section>
   )
@@ -49,7 +50,7 @@ function WaitingForForecast({ count, side }: { readonly count: ReturnType<typeof
   return (
     <div className="forecast-waiting" role="status">
       <span className="waiting-stamp">FORECAST SEALED</span>
-      <strong>{side}</strong>
+      <strong className={`waiting-side side-${side.toLowerCase()}`}>{side}</strong>
       <h2>Stand by.<br /><em>The field is still writing.</em></h2>
       <Readiness label="SUBMISSIONS" count={count} accent="blue" />
       <p>{count.submitted} of {count.eligible} forecasts in. No seat sees a partial tally.</p>
@@ -61,7 +62,10 @@ function ForecastTally({ tally }: { readonly tally: { readonly A: number; readon
   return (
     <div className="forecast-tally" aria-label={`Forecast tally A ${tally.A}, B ${tally.B}`}>
       <span className="section-kicker">REVEALED FORECAST</span>
-      <div><strong className="side-a-ink">A {tally.A}</strong><strong className="side-b-ink">B {tally.B}</strong></div>
+      <div className="tally-pair">
+        <strong className="side-a-ink">A {tally.A}</strong>
+        <strong className="side-b-ink">B {tally.B}</strong>
+      </div>
     </div>
   )
 }

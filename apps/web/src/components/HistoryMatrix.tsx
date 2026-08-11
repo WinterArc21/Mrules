@@ -34,7 +34,7 @@ export function HistoryMatrix({ state, revealHidden = false, title = 'PAST ROUND
           <span className="section-kicker">PUBLIC RECORD / SIDE TRACE</span>
           <h2 id="history-title">{title}</h2>
         </div>
-        <span className="history-count">{state.public.resolvedHistory.length} / {8} ROUNDS</span>
+        <span className="history-count">{state.public.resolvedHistory.length} / 8 ROUNDS</span>
       </div>
       <div className="history-matrix-wrap">
         <table className="history-matrix">
@@ -48,6 +48,11 @@ export function HistoryMatrix({ state, revealHidden = false, title = 'PAST ROUND
             {players.length === 0 ? <tr><td colSpan={2 + rounds.length}>No resolved rounds yet.</td></tr> : null}
           </tbody>
         </table>
+      </div>
+      <div className="trace-legend" aria-hidden="true">
+        <span><i className="trace-dot side-a" /> SIDE A</span>
+        <span><i className="trace-dot side-b" /> SIDE B</span>
+        <span><i className="trace-dot side-hid" /> HIDDEN</span>
       </div>
     </section>
   )
@@ -63,15 +68,24 @@ function HistoryRow({ state, player, index, rounds, revealHidden }: {
   return (
     <tr className={player.playerId === state.self.playerId ? 'is-self' : ''} data-testid="replay-row" data-player-id={player.playerId} data-rank={String(playerRank(state, player.playerId, index + 1))}>
       <td>{String(playerRank(state, player.playerId, index + 1)).padStart(2, '0')}</td>
-      <td className="history-seat">{displayNameFor(state.public.players, player.playerId)}</td>
+      <td className="history-seat">
+        <i className="seat-trace-dot" aria-hidden="true" />
+        {displayNameFor(state.public.players, player.playerId)}
+      </td>
       {rounds.map((roundNumber) => {
         const round = state.public.resolvedHistory.find((candidate) => candidate.round === roundNumber)
         const result = resultFor(round?.results ?? [], player.playerId)
         const mark = resultMark(result, revealHidden)
         const score = result === undefined ? '' : result.scoreGain > 0 ? ` +${result.scoreGain}` : ''
-        return <td key={`${player.playerId}-${roundNumber}`} className={`history-cell history-${mark.toLowerCase()} ${result?.scoreGain ? 'has-score' : ''}`} title={result === undefined ? `Round ${roundNumber} not resolved` : `Round ${roundNumber}: ${mark}, wager ${result.forecast.wager}, score gained ${result.scoreGain}`}>
-          {mark}{score}
-        </td>
+        return (
+          <td
+            key={`${player.playerId}-${roundNumber}`}
+            className={`history-cell history-${mark.toLowerCase()} ${result?.scoreGain ? 'has-score' : ''}`}
+            title={result === undefined ? `Round ${roundNumber} not resolved` : `Round ${roundNumber}: ${mark}, wager ${result.forecast.wager}, score gained ${result.scoreGain}`}
+          >
+            <span className="cell-mark">{mark}{score}</span>
+          </td>
+        )
       })}
     </tr>
   )

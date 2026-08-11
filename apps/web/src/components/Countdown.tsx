@@ -33,10 +33,12 @@ export function Countdown({ phaseId, phase }: { readonly phaseId: string; readon
     return () => window.clearInterval(timer)
   }, [duration, phaseId])
 
+  const untilLabel = phase === 'replay' ? 'UNTIL NEXT' : phase === 'finished' ? 'MATCH END' : 'UNTIL LOCK'
+
   return (
     <div className="phase-countdown" aria-label={remaining === null ? 'No countdown' : `${formatSeconds(remaining)} remaining`}>
-      <span className="phase-countdown-label">{phase === 'replay' ? 'NEXT ROUND' : phase === 'finished' ? 'MATCH' : 'LOCK IN'}</span>
-      <strong data-testid="countdown-value">{remaining === null ? '—' : formatSeconds(remaining)}</strong>
+      <strong data-testid="countdown-value">{remaining === null ? '——:——' : formatSeconds(remaining)}</strong>
+      <span className="phase-countdown-label">{untilLabel}</span>
     </div>
   )
 }

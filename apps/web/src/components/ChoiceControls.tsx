@@ -3,13 +3,20 @@ import type { DisplaySide, SubmissionCount } from '../protocol'
 export function Readiness({ label, count, accent }: {
   readonly label: string
   readonly count: SubmissionCount
-  readonly accent: 'blue' | 'red' | 'acid'
+  readonly accent: 'blue' | 'red' | 'ink'
 }): React.JSX.Element {
   const percent = count.eligible === 0 ? 0 : Math.min(100, (count.submitted / count.eligible) * 100)
   return (
     <div className="readiness-block">
-      <div className="readiness-label"><span>{label}</span><strong>{String(count.submitted).padStart(2, '0')} / {String(count.eligible).padStart(2, '0')}</strong></div>
-      <div className={`readiness-track readiness-${accent}`}><i style={{ width: `${percent}%` }} /></div>
+      <div className="readiness-label">
+        <span>{label}</span>
+        <strong>{String(count.submitted).padStart(2, '0')} / {String(count.eligible).padStart(2, '0')}</strong>
+      </div>
+      <div className={`readiness-track readiness-${accent}`}>
+        <div className="ruler-ticks" aria-hidden="true" />
+        <i style={{ width: `${percent}%` }} />
+        <b className="ruler-marker" style={{ left: `${percent}%` }} aria-hidden="true" />
+      </div>
     </div>
   )
 }
@@ -41,6 +48,7 @@ export function WagerControl({ value, maximum, onChange, disabled = false, label
   readonly label?: string
 }): React.JSX.Element {
   const upperBound = Math.max(0, Math.min(3, Math.trunc(maximum)))
+  const marker = (Math.min(value, upperBound) / 3) * 100
   return (
     <fieldset className="wager-control" disabled={disabled}>
       <legend>{label} / MAX {upperBound}</legend>
@@ -58,7 +66,10 @@ export function WagerControl({ value, maximum, onChange, disabled = false, label
           </button>
         ))}
       </div>
-      <div className="wager-rule" aria-hidden="true"><i style={{ left: `${(Math.min(value, upperBound) / 3) * 100}%` }} /></div>
+      <div className="wager-rule" aria-hidden="true">
+        <div className="ruler-ticks" />
+        <i style={{ left: `${marker}%` }} />
+      </div>
       <div className="wager-meta"><span>ZERO RISK</span><span>{upperBound} TOKENS MAX</span></div>
     </fieldset>
   )
@@ -70,7 +81,10 @@ export function AbilityButton({ kind, available, armed, onClick }: {
   readonly armed: boolean
   readonly onClick: () => void
 }): React.JSX.Element {
-  const label = kind === 'hide' ? 'HIDE SIDE' : 'SWITCH SIDE'
+  const title = kind === 'hide' ? 'HIDE' : 'SWITCH'
+  const detail = kind === 'hide'
+    ? armed ? 'SIDE REDACTED AT REVEAL' : available ? 'ONE USE · REDACT SIDE' : 'SPENT THIS MATCH'
+    : armed ? 'ROUTE FLIP ARMED' : available ? 'ONE USE · FLIP SIDE' : 'SPENT THIS MATCH'
   return (
     <button
       type="button"
@@ -79,8 +93,9 @@ export function AbilityButton({ kind, available, armed, onClick }: {
       disabled={!available && !armed}
       onClick={onClick}
     >
-      <span><i className={`ability-glyph glyph-${kind}`} aria-hidden="true" /> {label}</span>
-      <strong>{armed ? 'ARMED' : available ? 'ONE USE' : 'SPENT'}</strong>
+      <strong>{title}</strong>
+      <span>{detail}</span>
+      <em>{armed ? 'ARMED' : available ? 'READY' : 'SPENT'}</em>
     </button>
   )
 }

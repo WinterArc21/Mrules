@@ -35,9 +35,13 @@ export function Lobby({ state, actions }: ScreenProps): React.JSX.Element {
           <p>Stay ready. The host locks the lobby for all seats at once.</p>
           <div className="readiness-line"><span>CLAIMED</span><strong>{String(players.length).padStart(2, '0')} / {PLAYER_TOTAL}</strong></div>
           <button className="action-button action-primary full-width" type="button" onClick={() => actions.onSend({ name: 'lobby.start', payload: {} })} disabled={players.length < 1}>
-            <span>OPEN THE MATCH</span><span aria-hidden="true">↗</span>
+            <span>OPEN THE MATCH</span><span aria-hidden="true">→</span>
           </button>
           {actions.actionError ? <p className="action-error" role="alert">{actions.actionError}</p> : null}
+          <div className="editors-note compact">
+            <strong>EDITOR&apos;S NOTE</strong>
+            <span>Majority is not a requirement. Control is.</span>
+          </div>
           <p className="lobby-smallprint">BOTS USE THE SAME RULES, SAME LOCKS, SAME CONSEQUENCES.</p>
         </aside>
       </div>

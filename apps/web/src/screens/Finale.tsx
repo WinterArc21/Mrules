@@ -13,9 +13,14 @@ export function Finale({ state }: ScreenProps): React.JSX.Element {
         </div>
         <div className="finale-stamp">MATCH<br />SEALED</div>
       </div>
+      <div className="minority-wins-block finale-wins">MINORITY WINS.</div>
       <div className="finale-grid">
         <StandingsTable state={state} title="FINAL STANDINGS" />
         <HistoryMatrix state={state} revealHidden title="FULL MATCH REPLAY" />
+      </div>
+      <div className="editors-note">
+        <strong>EDITOR&apos;S NOTE</strong>
+        <span>Majority is not a requirement. Control is.</span>
       </div>
     </section>
   )

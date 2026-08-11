@@ -33,10 +33,14 @@ export function WarRoom({ state, actions }: ScreenProps): React.JSX.Element {
           <WagerControl value={wager} maximum={state.self.tokens} onChange={() => undefined} disabled label="WAGER / SEALED" />
           <AbilityButton kind="hide" available={hideAvailable} armed={actions.useHide} onClick={() => actions.onUseHide(!actions.useHide)} />
           <button className="action-button action-primary full-width" type="button" disabled={pending} onClick={() => actions.onSend({ name: 'final.submit', payload: { side: toWireSide(actions.finalSide), useHide: actions.useHide } })}>
-            <span>{pending ? 'FINAL SEALED' : 'LOCK FINAL SIDE'}</span><span aria-hidden="true">↗</span>
+            <span>{pending ? 'FINAL SEALED' : 'LOCK FINAL SIDE'}</span><span aria-hidden="true">→</span>
           </button>
           {actions.actionError ? <p className="action-error" role="alert">{actions.actionError}</p> : null}
-          <p className="private-note"><span aria-hidden="true">◈</span> PRIVATE UNTIL RESOLUTION</p>
+          <p className="private-note">PRIVATE UNTIL RESOLUTION</p>
+          <div className="editors-note compact">
+            <strong>EDITOR&apos;S NOTE</strong>
+            <span>Majority is not a requirement. Control is.</span>
+          </div>
         </aside>
       </div>
     </section>
@@ -47,8 +51,15 @@ function ForecastSummary({ tally }: { readonly tally: { readonly A: number; read
   return (
     <div className="forecast-summary" aria-label={tally === undefined ? 'Forecast tally pending' : `Forecast tally A ${tally.A}, B ${tally.B}`}>
       <span className="section-kicker">FORECAST TALLY / REVEALED</span>
-      {tally === undefined ? <strong className="summary-pending">WAITING</strong> : <div className="summary-counts"><strong className="side-a-ink">A <b>{tally.A}</b></strong><strong className="side-b-ink">B <b>{tally.B}</b></strong></div>}
-      <span className="summary-caption">THE CROWD'S LAST PUBLIC READ</span>
+      {tally === undefined ? (
+        <strong className="summary-pending">WAITING</strong>
+      ) : (
+        <div className="summary-counts">
+          <div className="summary-block side-a-block"><span>A</span><b>{tally.A}</b></div>
+          <div className="summary-block side-b-block"><span>B</span><b>{tally.B}</b></div>
+        </div>
+      )}
+      <span className="summary-caption">THE CROWD&apos;S LAST PUBLIC READ</span>
     </div>
   )
 }

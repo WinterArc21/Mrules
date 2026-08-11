@@ -12,13 +12,17 @@ export function FrontPage({ state, actions, demoMode }: GameScreenProps): React.
   const demo = demoMode && actions.client instanceof DemoClient
   return (
     <section className="screen front-page-screen" aria-labelledby="front-page-title">
-      <div className="newspaper-kicker"><span>THE FAULT LINE / EXTRA</span><span>ROUND {history?.round ?? state.public.currentRound?.round ?? 1} / RESOLUTION</span><span>VOL. 08</span></div>
+      <div className="newspaper-kicker">
+        <span>MINORITY RULE / EXTRA</span>
+        <span>ROUND {history?.round ?? state.public.currentRound?.round ?? 1} / RESOLUTION</span>
+        <span>VOL. 08 · REFERENDUM PRESS</span>
+      </div>
       <header className="front-page-head">
         <div>
           <span className="section-kicker">THE RESOLVED ROUND</span>
           <h1 id="front-page-title">The minority<br /><em>takes the page.</em></h1>
         </div>
-        <div className="minority-banner">
+        <div className={`minority-banner ${minority === 'A' ? 'side-a' : minority === 'B' ? 'side-b' : ''}`}>
           <span>DECLARED MINORITY</span>
           <strong>{minority ?? '—'}</strong>
           <small>{minority === null ? 'COUNT UNAVAILABLE' : `SIDE ${minority} WINS THE ROUND`}</small>
@@ -40,8 +44,19 @@ export function FrontPage({ state, actions, demoMode }: GameScreenProps): React.
           <span className="section-kicker">NEXT EDITION</span>
           <strong>{state.public.resolvedHistory.length >= 8 ? 'MATCH CLOSES HERE' : 'NEXT ROUND IN'}</strong>
           <Countdown phaseId={`replay-${history?.phaseId ?? state.phase.phaseId}`} phase="replay" />
-          {demo ? <button className="action-button action-primary full-width" type="button" onClick={() => (actions.client as DemoClient).advanceReplay()}><span>{state.public.resolvedHistory.length >= 8 ? 'OPEN FINALE' : 'NEXT ROUND'}</span><span aria-hidden="true">→</span></button> : <div className="waiting-band">WAITING FOR THE NEXT SERVER STATE <span className="loading-tick" aria-hidden="true" /></div>}
+          {demo ? (
+            <button className="action-button action-primary full-width" type="button" onClick={() => (actions.client as DemoClient).advanceReplay()}>
+              <span>{state.public.resolvedHistory.length >= 8 ? 'OPEN FINALE' : 'NEXT ROUND'}</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          ) : (
+            <div className="waiting-band">WAITING FOR THE NEXT SERVER STATE</div>
+          )}
           {ownResult ? <p className="own-impact">YOUR ROUND: {ownResult.scoreGain > 0 ? `+${ownResult.scoreGain}` : '+0'} SCORE / {ownResult.tokens} TOKENS</p> : null}
+          <div className="editors-note compact">
+            <strong>EDITOR&apos;S NOTE</strong>
+            <span>Majority is not a requirement. Control is.</span>
+          </div>
         </aside>
       </div>
     </section>
@@ -53,11 +68,17 @@ function RevealRow({ result, state }: { readonly result: ResolvedPlayerResult; r
   const side = result.effectiveSide === 'hidden' ? 'REDACTED' : fromWireSide(result.effectiveSide)
   return (
     <div className={`reveal-row ${self ? 'is-self' : ''}`} data-testid="reveal-row" data-player-id={result.playerId}>
-      <span className="reveal-seat">{displayNameFor(state.public.players, result.playerId)}{self ? ' / YOU' : ''}</span>
+      <span className="reveal-seat">
+        <i className="seat-trace-dot" aria-hidden="true" />
+        {displayNameFor(state.public.players, result.playerId)}{self ? ' / YOU' : ''}
+      </span>
       <strong className={`reveal-side reveal-side-${side.toLowerCase()}`}>{side}</strong>
       <span className="reveal-wager">WAGER {result.forecast.wager}</span>
       <strong className="reveal-score">{result.scoreGain > 0 ? `+${result.scoreGain}` : '+0'}</strong>
-      <span className="reveal-badges">{result.abilities.switch.used ? <b>SWITCH</b> : null}{result.abilities.hide.used ? <b>HIDE</b> : null}</span>
+      <span className="reveal-badges">
+        {result.abilities.switch.used ? <b>SWITCH</b> : null}
+        {result.abilities.hide.used ? <b>HIDE</b> : null}
+      </span>
     </div>
   )
 }

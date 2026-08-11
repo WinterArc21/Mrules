@@ -25,6 +25,15 @@ export const PHASE_LABELS: Record<PhaseKind, string> = {
   finished: 'FINALE',
 }
 
+export const PHASE_BANNERS: Record<PhaseKind, { readonly title: string; readonly subline: string }> = {
+  lobby: { title: 'SEAT CLAIM PHASE', subline: 'HOLD FOR HOST LOCK' },
+  forecast: { title: 'FORECAST DESK PHASE', subline: 'PUBLIC CALL SEALED ON SUBMIT' },
+  final: { title: 'FINAL VOTE LOCK PHASE', subline: 'PRIVATE SIDE · WAGER CARRIED' },
+  switch: { title: 'PRE-SWITCH TALLY PHASE', subline: 'COUNTS ONLY · NO NAMES' },
+  replay: { title: 'ROUND RESOLUTION PHASE', subline: 'PRESS ROOM EXTRA' },
+  finished: { title: 'MATCH ARCHIVE PHASE', subline: 'FULL REPLAY UNSEALED' },
+}
+
 export function displayNameFor(players: readonly PublicPlayer[], playerId: string): string {
   return players.find((player) => player.playerId === playerId)?.displayName ?? playerId.slice(0, 8).toUpperCase()
 }

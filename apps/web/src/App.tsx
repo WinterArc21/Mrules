@@ -52,7 +52,7 @@ function App(): React.JSX.Element {
 
   useEffect(() => {
     if (snapshot.state !== null) {
-      document.title = `${PHASE_LABELS[snapshot.state.phase.kind]} · THE FAULT LINE`
+      document.title = `${PHASE_LABELS[snapshot.state.phase.kind]} · MINORITY RULE`
     }
   }, [snapshot.state])
 
@@ -123,31 +123,50 @@ function SessionEntry({
 }: SessionEntryProps): React.JSX.Element {
   return (
     <main className="lobby-screen page-texture">
-      <header className="lobby-masthead">
-        <div className="brand-lockup"><span className="brand-mark" aria-hidden="true">//</span><span>THE FAULT LINE</span></div>
-        <div className="connection-readout"><span className={`status-dot status-${status}`} aria-hidden="true" />{connectionLabel(status)}</div>
-      </header>
-      <section className="lobby-hero" aria-labelledby="entry-title">
-        <div className="section-kicker">REAL-TIME MINORITY RULE / 09 SEATS / 08 ROUNDS</div>
-        <h1 id="entry-title">Pick the side<br /><em>no one picks.</em></h1>
-        <p className="hero-copy">Nine traces. One minority. The field does not forgive a late read.</p>
-      </section>
-      <section className="lobby-entry" aria-label="Session entry">
-        <div className="entry-column"><form onSubmit={onCreate} className="entry-form">
-          <label htmlFor="display-name">Display name</label>
-          <input id="display-name" value={displayName} onChange={(event) => onDisplayNameChange(event.target.value)} maxLength={64} autoComplete="nickname" placeholder="YOUR TRACE" required />
-          <button className="action-button action-primary" type="submit" disabled={demoMode}><span>{demoMode ? 'DEMO CHANNEL ACTIVE' : 'CREATE SESSION'}</span><span aria-hidden="true">↗</span></button>
-        </form></div>
-        <div className="entry-rule" aria-hidden="true"><span>OR</span></div>
-        <div className="entry-column"><form onSubmit={onJoin} className="entry-form">
-          <label htmlFor="session-code">Session code</label>
-          <input id="session-code" value={sessionCode} onChange={(event) => onSessionCodeChange(event.target.value)} maxLength={128} autoCapitalize="none" placeholder="PASTE CODE" disabled={demoMode} />
-          <button className="action-button action-secondary" type="submit" disabled={demoMode}><span>JOIN SESSION</span><span aria-hidden="true">→</span></button>
-        </form></div>
-      </section>
-      {demoMode ? <div className="demo-strip" role="status"><span className="signal-chip">LOCAL DEMO</span><span>Real HTTP / WebSocket transport stays the default. Remove <code>?demo=1</code> to connect.</span></div> : null}
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
-      <footer className="lobby-footer"><span>PROTOCOL / V1</span><span>FORECAST → FINAL → SWITCH → RESOLUTION</span><span>NO PARTIAL REVEALS</span></footer>
+      <div className="sheet-frame entry-sheet">
+        <div className="reg-mark reg-tl" aria-hidden="true" />
+        <div className="reg-mark reg-tr" aria-hidden="true" />
+        <div className="reg-mark reg-bl" aria-hidden="true" />
+        <div className="reg-mark reg-br" aria-hidden="true" />
+        <header className="lobby-masthead">
+          <div className="press-brand">
+            <span className="press-org">REFERENDUM PRESS / CONTROL ROOM</span>
+            <div className="press-title">MINORITY RULE</div>
+            <p className="press-tagline">A GAME OF CONTROL, CONVICTION, AND THE NARROWEST MARGINS.</p>
+          </div>
+          <div className="connection-readout"><span className={`status-dot status-${status}`} aria-hidden="true" />{connectionLabel(status)}</div>
+        </header>
+        <section className="lobby-hero" aria-labelledby="entry-title">
+          <div className="section-kicker">REAL-TIME MINORITY RULE / 09 SEATS / 08 ROUNDS</div>
+          <h1 id="entry-title">Pick the side<br /><em>no one picks.</em></h1>
+          <p className="hero-copy">Nine traces. One minority. The field does not forgive a late read.</p>
+        </section>
+        <section className="lobby-entry" aria-label="Session entry">
+          <div className="entry-column"><form onSubmit={onCreate} className="entry-form">
+            <label htmlFor="display-name">Display name</label>
+            <input id="display-name" value={displayName} onChange={(event) => onDisplayNameChange(event.target.value)} maxLength={64} autoComplete="nickname" placeholder="YOUR TRACE" required />
+            <button className="action-button action-primary" type="submit" disabled={demoMode}><span>{demoMode ? 'DEMO CHANNEL ACTIVE' : 'CREATE SESSION'}</span><span aria-hidden="true">→</span></button>
+          </form></div>
+          <div className="entry-rule" aria-hidden="true"><span>OR</span></div>
+          <div className="entry-column"><form onSubmit={onJoin} className="entry-form">
+            <label htmlFor="session-code">Session code</label>
+            <input id="session-code" value={sessionCode} onChange={(event) => onSessionCodeChange(event.target.value)} maxLength={128} autoCapitalize="none" placeholder="PASTE CODE" disabled={demoMode} />
+            <button className="action-button action-secondary" type="submit" disabled={demoMode}><span>JOIN SESSION</span><span aria-hidden="true">→</span></button>
+          </form></div>
+        </section>
+        {demoMode ? <div className="demo-strip" role="status"><span className="signal-chip">LOCAL DEMO</span><span>Real HTTP / WebSocket transport stays the default. Remove <code>?demo=1</code> to connect.</span></div> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        <footer className="lobby-footer">
+          <span>PROTOCOL / V1</span>
+          <span>FORECAST → FINAL → SWITCH → RESOLUTION</span>
+          <span>NO PARTIAL REVEALS</span>
+        </footer>
+        <div className="colophon entry-colophon" aria-label="Print colophon">
+          <div className="color-chips grayscale" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+          <p>MINORITY RULE | © 2025 REFERENDUM PRESS GAMES | VER. 1.0.0 | PRINTED IN THE CONTROL ROOM</p>
+          <div className="color-chips cmyk" aria-hidden="true"><i /><i /><i /><i /></div>
+        </div>
+      </div>
     </main>
   )
 }
