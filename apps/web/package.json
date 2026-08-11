@@ -1,0 +1,24 @@
+{
+  "name": "@minority/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config ../../vite.config.ts",
+    "typecheck": "if find src -type f -name '*.ts*' -print -quit 2>/dev/null | grep -q .; then tsc --noEmit -p tsconfig.json; fi",
+    "build": "if find src -type f -name '*.ts*' -print -quit 2>/dev/null | grep -q .; then tsc -b tsconfig.json && vite build --config ../../vite.config.ts; fi",
+    "preview": "vite preview --config ../../vite.config.ts"
+  },
+  "dependencies": {
+    "@minority/shared": "workspace:*",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@vitejs/plugin-react": "6.0.5",
+    "typescript": "5.9.3",
+    "vite": "8.2.1"
+  }
+}

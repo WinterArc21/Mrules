@@ -1,0 +1,23 @@
+{
+  "name": "@minority/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "if find src -type f -name '*.ts' -print -quit 2>/dev/null | grep -q .; then tsc --noEmit -p tsconfig.json; fi",
+    "build": "if find src -type f -name '*.ts' -print -quit 2>/dev/null | grep -q .; then tsc -b tsconfig.json; fi"
+  },
+  "dependencies": {
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

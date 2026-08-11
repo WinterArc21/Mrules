@@ -1,0 +1,10 @@
+services:
+  web:
+    command: 'PATH="${HOME}/.cache/minority-rule/node-v22.13.1/node_modules/node/bin:${PATH}" PORT="$PORT" pnpm --filter @minority/web dev'
+    port: 5173
+    portal:
+      title: Minority Rule
+      description: Minority Rule web client
+  server:
+    command: 'PATH="${HOME}/.cache/minority-rule/node-v22.13.1/node_modules/node/bin:${PATH}" HOST=0.0.0.0 PORT="$PORT" LOG_LEVEL=info BOT_DELAY_MS=80 PHASE_TIMEOUT_MS=5000 pnpm --filter @minority/server dev'
+    port: 3000

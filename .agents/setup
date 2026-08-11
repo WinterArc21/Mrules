@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+node_version="22.13.1"
+node_runtime_root="${HOME}/.cache/minority-rule/node-v${node_version}"
+
+printf '[setup] checking Node.js\n'
+if ! node -e '
+  const [major, minor] = process.versions.node.split(".").map(Number)
+  process.exit(major === 22 && minor >= 13 ? 0 : 1)
+' >/dev/null 2>&1; then
+  node_package_bin="$node_runtime_root/node_modules/node/bin/node"
+  if [[ ! -x "$node_package_bin" ]]; then
+    printf '[setup] installing Node.js %s\n' "$node_version"
+    mkdir -p "$node_runtime_root"
+    npm install \
+      --prefix "$node_runtime_root" \
+      --no-save \
+      --no-package-lock \
+      "node@${node_version}"
+  fi
+  export PATH="$(dirname -- "$node_package_bin"):$PATH"
+fi
+
+printf '[setup] Node.js %s\n' "$(node --version)"
+printf '[setup] pnpm %s\n' "$(pnpm --version)"
+
+printf '[setup] installing workspace dependencies\n'
+pnpm install --frozen-lockfile
+
+if [[ ! -f .env.local ]]; then
+  printf '[setup] creating .env.local from .env.example\n'
+  cp -- .env.example .env.local
+fi
+
+printf '[setup] complete\n'

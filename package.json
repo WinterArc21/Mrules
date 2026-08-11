@@ -1,0 +1,35 @@
+{
+  "name": "minority-rule",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A real-time Minority Rule game.",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=22.13.0 <23",
+    "pnpm": ">=11.21.0 <12"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter './apps/*' --if-present run dev",
+    "lint": "eslint .",
+    "build:packages": "pnpm --filter @minority/shared build && pnpm --filter @minority-rule/game-engine build && pnpm --filter @minority-rule/protocol build && pnpm --filter @minority-rule/rules build",
+    "typecheck": "pnpm run build:packages && pnpm run typecheck:root && pnpm --recursive --if-present run typecheck",
+    "typecheck:root": "tsc --noEmit -p tsconfig.node.json",
+    "test": "pnpm run build:packages && pnpm --filter @minority-rule/game-engine test && pnpm --filter @minority-rule/rules test && pnpm --filter @minority-rule/protocol test && pnpm --filter @minority/server test",
+    "build": "pnpm run build:packages && pnpm --filter @minority/server build && pnpm --filter @minority/web build",
+    "e2e": "playwright test --pass-with-no-tests"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.62.1",
+    "@types/node": "22.20.1",
+    "@vitejs/plugin-react": "6.0.5",
+    "eslint": "10.8.1",
+    "globals": "17.9.0",
+    "playwright": "1.62.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.67.0",
+    "vite": "8.2.1",
+    "vitest": "4.1.10"
+  }
+}

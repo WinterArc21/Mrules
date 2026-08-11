@@ -1,0 +1,26 @@
+{
+  "name": "@minority/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fastify/websocket": "11.3.0",
+    "@minority-rule/protocol": "workspace:*",
+    "@minority-rule/rules": "workspace:*",
+    "@minority/shared": "workspace:*",
+    "fastify": "5.11.3",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "tsx": "4.23.12",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "if find src -type f -name '*.ts' -print -quit 2>/dev/null | grep -q .; then tsc --noEmit -p tsconfig.json; fi",
+    "build": "if find src -type f -name '*.ts' -print -quit 2>/dev/null | grep -q .; then tsc -b tsconfig.json; fi",
+    "test": "tsx --test src/*.test.ts",
+    "start": "node dist/index.js"
+  }
+}
