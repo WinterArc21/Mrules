@@ -7,6 +7,7 @@ import {
   type ResolvedRoundHistory,
   type SafeState,
   type SessionCommand,
+  type Standing,
   type SubmissionCount,
   type Tally,
 } from './protocol'
@@ -30,7 +31,7 @@ function tally(A: number, B: number): Tally {
 
 function currentRound(
   round: number,
-  phase: 'forecast' | 'final' | 'switch',
+  phase: 'forecast' | 'final' | 'switch' | 'replay',
   tallies?: { forecast?: Tally; final?: Tally },
 ): CurrentRoundProjection {
   const submitted = phase === 'forecast' ? 1 : phase === 'final' ? 9 : 9
@@ -46,6 +47,19 @@ function currentRound(
   }
 }
 
+function demoStandings(score: number, tokens: number): readonly Standing[] {
+  const raw = DEMO_NAMES.map((_, index) => ({
+    playerId: index === 0 ? DEMO_PLAYER_ID : `seat-${String(index + 1).padStart(2, '0')}`,
+    seat: index + 1,
+    score: index === 0 ? score : Math.max(0, 12 - index),
+    tokens: index === 0 ? tokens : Math.max(0, 10 - (index % 4)),
+  }))
+  return raw
+    .slice()
+    .sort((left, right) => right.score - left.score || right.tokens - left.tokens || left.seat - right.seat)
+    .map((entry, index) => ({ ...entry, rank: index + 1 }))
+}
+
 function phaseState(
   kind: SafeState['phase']['kind'],
   round: number,
@@ -55,7 +69,7 @@ function phaseState(
   current: CurrentRoundProjection | null = null,
   history: readonly ResolvedRoundHistory[] = [],
 ): SafeState {
-  const publicPlayers = DEMO_NAMES.map((displayName, index) => ({
+  const publicPlayers = (kind === 'lobby' ? DEMO_NAMES.slice(0, 1) : DEMO_NAMES).map((displayName, index) => ({
     playerId: index === 0 ? DEMO_PLAYER_ID : `seat-${String(index + 1).padStart(2, '0')}`,
     displayName,
     ...(kind === 'final' || kind === 'switch' || kind === 'replay' || kind === 'finished'
@@ -70,6 +84,7 @@ function phaseState(
     pending,
     ...selfOverrides,
   }
+  const standings = demoStandings(self.score, self.tokens)
   return {
     sessionId: DEMO_SESSION_ID,
     revision,
@@ -78,6 +93,7 @@ function phaseState(
       players: publicPlayers,
       currentRound: current,
       resolvedHistory: history,
+      ...(kind === 'finished' ? { finalRankings: standings } : kind !== 'lobby' ? { standings } : {}),
     },
     self,
   }
@@ -228,7 +244,7 @@ export class DemoClient implements SessionClientLike {
               tokens: 8,
               abilities: abilities(state.self.abilities.hide.status, command.payload.useSwitch ? 'exhausted' : 'available'),
             },
-            null,
+            currentRound(this.round, 'replay', { forecast: tally(5, 4), final: tally(3, 6) }),
             this.history,
           ),
         )
@@ -255,7 +271,13 @@ export class DemoClient implements SessionClientLike {
       return
     }
     if (this.round >= 8) {
-      const finishedHistory = this.history.map((entry) => ({ ...entry, replayStatus: 'finished' as const }))
+      const finishedHistory = this.history.map((entry) => ({
+        ...entry,
+        replayStatus: 'finished' as const,
+        results: entry.results.map((result) => result.effectiveSide === 'hidden'
+          ? { ...result, effectiveSide: result.forecast.side }
+          : result),
+      }))
       this.history = finishedHistory
       this.updateState(
         phaseState(
