@@ -35,14 +35,26 @@ export interface SessionProjectionSource {
   readonly revision: number
   readonly phaseId: string
   readonly phaseKind: PhaseKind
+  /** Epoch milliseconds when the server closes the current timed phase. */
+  readonly phaseDeadline: number | undefined
+  /** Full duration of the current timed phase in milliseconds. */
+  readonly phaseDurationMs: number | undefined
   readonly seats: readonly SessionSeat[]
   readonly game: GameState | undefined
   readonly pendingWagers: ReadonlyMap<string, number>
 }
 
+export interface PhaseDurationOverrides {
+  readonly forecast?: number
+  readonly final?: number
+  readonly switch?: number
+}
+
 export interface SessionOptions {
   /** How long one forecast, final, or switch phase may wait. */
   readonly phaseTimeoutMs?: number
+  /** Per-phase overrides for the phase timeout. */
+  readonly phaseDurationsMs?: PhaseDurationOverrides
   /** Delay before a bot submits its action. */
   readonly botDelayMs?: number
   /** A deterministic seed used by the rules package and bot strategies. */

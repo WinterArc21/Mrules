@@ -3,14 +3,16 @@ import { mkdirSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 const ARTIFACT_DIR = '.amp/in/artifacts'
-const DESKTOP_SCREENSHOT = `${ARTIFACT_DIR}/fault-line-desktop-1440.png`
-const MOBILE_SCREENSHOT = `${ARTIFACT_DIR}/fault-line-mobile-390.png`
-const INTERACTION_VIDEO = `${ARTIFACT_DIR}/fault-line-interaction.webm`
+const DESKTOP_SCREENSHOT = `${ARTIFACT_DIR}/chamber-desktop-1440.png`
+const MOBILE_SCREENSHOT = `${ARTIFACT_DIR}/chamber-mobile-390.png`
+const INTERACTION_VIDEO = `${ARTIFACT_DIR}/chamber-interaction.webm`
 
 interface E2ESnapshot {
   readonly sessionId: string
   readonly phase: {
     readonly kind: 'lobby' | 'forecast' | 'final' | 'switch' | 'finished'
+    readonly deadline?: number
+    readonly durationMs?: number
   }
   readonly public: {
     readonly players: readonly {
@@ -80,21 +82,31 @@ async function waitForPhase(page: Page, phase: string): Promise<void> {
   await expect(page.locator('.phase-word')).toHaveText(phase, { timeout: 15_000 })
 }
 
-async function lockForecast(page: Page): Promise<void> {
-  const button = page.getByRole('button', { name: /LOCK FORECAST/ })
+async function dismissVerdictIfOpen(page: Page): Promise<void> {
+  const overlay = page.locator('.verdict-overlay')
+  if (await overlay.isVisible().catch(() => false)) {
+    await overlay.getByRole('button', { name: 'CONTINUE' }).click()
+    await expect(overlay).toHaveCount(0)
+  }
+}
+
+async function sealForecast(page: Page): Promise<void> {
+  await dismissVerdictIfOpen(page)
+  const button = page.getByRole('button', { name: /DECLARE YOUR LEAN/ })
   await expect(button).toBeVisible()
   await expect(button).toBeEnabled()
   await button.click()
 }
 
-async function lockFinal(page: Page): Promise<void> {
-  const button = page.getByRole('button', { name: /LOCK FINAL/ })
+async function sealFinal(page: Page): Promise<void> {
+  await dismissVerdictIfOpen(page)
+  const button = page.getByRole('button', { name: /SEAL FINAL VOTE/ })
   await expect(button).toBeVisible()
   await expect(button).toBeEnabled()
   await button.click()
 }
 
-async function lockSwitch(page: Page, useSwitch: boolean): Promise<boolean> {
+async function sealSwitch(page: Page, useSwitch: boolean): Promise<boolean> {
   const group = page.getByRole('group', { name: 'Switch decision' })
   try {
     if (useSwitch) {
@@ -102,7 +114,7 @@ async function lockSwitch(page: Page, useSwitch: boolean): Promise<boolean> {
       await expect(switchButton).toBeEnabled({ timeout: 1_000 })
       await switchButton.click({ timeout: 1_000 })
     }
-    const button = page.getByRole('button', { name: /LOCK ROUTE/ })
+    const button = page.getByRole('button', { name: /SEAL DECISION/ })
     await expect(button).toBeVisible({ timeout: 1_000 })
     await expect(button).toBeEnabled({ timeout: 1_000 })
     await button.click({ timeout: 1_000 })
@@ -126,15 +138,15 @@ async function recordInteractionVideo(page: Page): Promise<void> {
   const videoPage = await context.newPage()
   await videoPage.goto('/')
   await expect(videoPage.locator('.game-shell')).toBeVisible({ timeout: 15_000 })
-  await expect(videoPage.locator('.phase-word')).toHaveText('FINISHED', { timeout: 15_000 })
-  await videoPage.getByRole('button', { name: 'TRACE' }).click()
-  await expect(videoPage.locator('.mobile-tabs button.is-active')).toHaveText('TRACE')
+  await expect(videoPage.locator('.phase-word')).toHaveText('ADJOURNED', { timeout: 15_000 })
+  await videoPage.getByRole('button', { name: 'LEDGER' }).click()
+  await expect(videoPage.locator('.mobile-tabs button.is-active')).toHaveText('LEDGER')
   await videoPage.waitForTimeout(700)
-  await videoPage.getByRole('button', { name: 'RANK' }).click()
-  await expect(videoPage.locator('.mobile-tabs button.is-active')).toHaveText('RANK')
+  await videoPage.getByRole('button', { name: 'CHRONICLE' }).click()
+  await expect(videoPage.locator('.mobile-tabs button.is-active')).toHaveText('CHRONICLE')
   await videoPage.waitForTimeout(900)
-  await videoPage.getByRole('button', { name: 'ARENA' }).click()
-  await expect(videoPage.locator('.mobile-tabs button.is-active')).toHaveText('ARENA')
+  await videoPage.getByRole('button', { name: 'FLOOR' }).click()
+  await expect(videoPage.locator('.mobile-tabs button.is-active')).toHaveText('FLOOR')
   await videoPage.waitForTimeout(700)
   const video = videoPage.video()
   await context.close()
@@ -150,28 +162,31 @@ test.describe('real server and web session', () => {
     await page.setViewportSize({ width: 1440, height: 1000 })
     await page.goto('/')
 
-    await page.getByLabel('Display name').fill('ALPHA')
-    await page.getByRole('button', { name: /CREATE SESSION/ }).click()
+    await page.getByLabel('Your name on the floor').fill('ALPHA')
+    await page.getByRole('button', { name: /TAKE THE FIRST SEAT/ }).click()
     await expect(page.locator('.game-shell')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('.readiness-line strong')).toHaveText('01 / 09', { timeout: 15_000 })
-    await expect(page.locator('.trace-row')).toHaveCount(1)
+    await expect(page.locator('.board-row:not(.is-empty)')).toHaveCount(1)
 
-    await page.getByRole('button', { name: /START MATCH/ }).click()
+    await page.getByRole('button', { name: /OPEN THE FLOOR/ }).click()
     await waitForPhase(page, 'FORECAST')
-    await expect(page.locator('.trace-row')).toHaveCount(9)
+    await expect(page.locator('.board-row:not(.is-empty)')).toHaveCount(9)
 
     const forecastState = await readSnapshot(page)
     expect(forecastState.phase.kind).toBe('forecast')
+    expect(forecastState.phase.deadline).toBeGreaterThan(Date.now() - 1_000)
+    expect(forecastState.phase.durationMs).toBeGreaterThan(0)
     expect(forecastState.public.players.every((player) => player.forecast === undefined)).toBe(true)
+    await expect(page.locator('.top-timer')).toBeVisible()
 
-    await lockForecast(page)
+    await sealForecast(page)
     await waitForPhase(page, 'FINAL VOTE')
 
     const finalState = await readSnapshot(page)
     expect(finalState.public.players).toHaveLength(9)
     expect(finalState.public.players.every((player) => player.forecast === 'yes' || player.forecast === 'no')).toBe(true)
     expect(finalState.public.standings).toHaveLength(9)
-    await expect(page.locator('.trace-signal').filter({ hasText: /^FCAST [AB]$/ })).toHaveCount(9)
+    await expect(page.locator('.board-status').filter({ hasText: /^LEAN [AB]$/ })).toHaveCount(9)
 
     const publicBeforeFinal = JSON.stringify(finalState.public)
     expect(publicBeforeFinal).not.toContain('finalSide')
@@ -179,23 +194,29 @@ test.describe('real server and web session', () => {
     expect(publicBeforeFinal).not.toContain('useHide')
     expect(publicBeforeFinal).not.toContain('switchDecision')
 
-    const hideButton = page.getByRole('button', { name: /HIDE SCARCITY KEY/ })
+    const hideButton = page.getByRole('button', { name: /HIDE · LEAVE THE TALLY/ })
     await expect(hideButton).toBeEnabled()
     await hideButton.click()
     await expect(hideButton).toHaveAttribute('aria-pressed', 'true')
-    await lockFinal(page)
-    await waitForPhase(page, 'PRE-SWITCH')
+    await sealFinal(page)
+    await waitForPhase(page, 'SWITCH WINDOW')
 
     const switchState = await readSnapshot(page)
     expect(switchState.public.currentRound?.finalTally).toBeDefined()
     const finalTally = switchState.public.currentRound?.finalTally
-    expect((finalTally?.A ?? 0) + (finalTally?.B ?? 0)).toBe(9)
+    // Hide bites: veiled players are excluded from the public pre-Switch tally.
+    // ALPHA used Hide this round, so the tally counts at most 8 seats.
+    const talliedSeats = (finalTally?.A ?? 0) + (finalTally?.B ?? 0)
+    expect(talliedSeats).toBeLessThanOrEqual(8)
+    expect(talliedSeats).toBeGreaterThan(0)
+    const veiledSeats = 9 - talliedSeats
+    await expect(page.getByText(`+${veiledSeats} VEILED`).first()).toBeVisible()
     const publicAtTally = JSON.stringify(switchState.public)
     expect(publicAtTally).not.toContain('finalSide')
     expect(publicAtTally).not.toContain('wager')
-    await expect(page.getByLabel(/Pre-switch tally/)).toBeVisible()
+    await expect(page.getByLabel(/Pre-switch tally/).first()).toBeVisible()
 
-    await expect.poll(() => lockSwitch(page, true), { timeout: 10_000 }).toBe(true)
+    await expect.poll(() => sealSwitch(page, true), { timeout: 10_000 }).toBe(true)
     await waitForPhase(page, 'FORECAST')
     const firstResolution = await readSnapshot(page)
     expect(firstResolution.public.resolvedHistory).toHaveLength(1)
@@ -205,12 +226,16 @@ test.describe('real server and web session', () => {
     expect(ownFirstResult?.abilities.hide.used).toBe(true)
     expect(ownFirstResult?.abilities.switch.used).toBe(true)
     expect(ownFirstResult?.effectiveSide).toBe('hidden')
-    await expect(page.getByText('PUBLIC REPLAY / MATRIX')).toBeVisible()
+
+    await expect(page.locator('.verdict-overlay')).toBeVisible()
+    await expect(page.locator('.verdict-title')).toContainText('The minority is')
+    await dismissVerdictIfOpen(page)
+    await expect(page.getByText('THE CHRONICLE')).toBeVisible()
 
     await page.reload()
     await expect(page.locator('.game-shell')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('.status-online')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByText(/ALPHA \/ YOU/)).toBeVisible()
+    await expect(page.getByText(/ALPHA · YOU/)).toBeVisible()
 
     for (let guard = 0; guard < 40; guard += 1) {
       const state = await readSnapshot(page)
@@ -219,21 +244,22 @@ test.describe('real server and web session', () => {
       }
 
       if (state.phase.kind === 'forecast' && state.self.pending.forecast === null) {
-        await lockForecast(page)
+        await sealForecast(page)
       } else if (state.phase.kind === 'final' && state.self.pending.final === null) {
-        await lockFinal(page)
+        await sealFinal(page)
       } else if (state.phase.kind === 'switch' && state.self.pending.switch === null) {
-        if (await page.locator('.phase-word').innerText() !== 'PRE-SWITCH') {
+        if (await page.locator('.phase-word').innerText() !== 'SWITCH WINDOW') {
           await page.waitForTimeout(120)
           continue
         }
-        await lockSwitch(page, false)
+        await sealSwitch(page, false)
       } else {
         await page.waitForTimeout(120)
       }
     }
 
-    await waitForPhase(page, 'FINISHED')
+    await waitForPhase(page, 'ADJOURNED')
+    await dismissVerdictIfOpen(page)
     const finishedState = await readSnapshot(page)
     expect(finishedState.public.resolvedHistory).toHaveLength(8)
     expect(finishedState.public.resolvedHistory.every((round) => round.results)).toBe(true)
@@ -255,10 +281,8 @@ test.describe('real server and web session', () => {
     await expect(page.locator('.round-counter')).toHaveAttribute('aria-label', 'ROUND 08 / 08')
     await expect(page.getByTestId('finished-round-counter')).toHaveText('08 / 08')
     await expect(page.getByTestId('finished-round-counter')).toHaveAttribute('aria-label', 'ROUND 08 / 08')
-    await expect(page.locator('.section-kicker').filter({ hasText: 'FINAL FIELD / 09 HORIZONTAL TRACES' })).toHaveCount(1)
-    await expect(page.locator('#arena-title')).toHaveText('Read the final trace.')
-    await expect(page.locator('.finished-action h2')).toHaveText('The fault is settled.')
-    await expect(page.getByText('Choose your fault.', { exact: true })).toHaveCount(0)
+    await expect(page.locator('.stage-title')).toContainText('adjourns')
+    await expect(page.locator('.finished-action .dossier-title')).toContainText('adjourned')
 
     const standingRows = page.locator('[data-testid="standing-row"]')
     await expect(standingRows).toHaveCount(9)
@@ -300,12 +324,11 @@ test.describe('real server and web session', () => {
     await page.screenshot({ path: DESKTOP_SCREENSHOT, fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(page.locator('.game-shell')).toBeVisible()
-    await page.getByRole('button', { name: 'TRACE' }).click()
-    await expect(page.locator('.trace-row')).toHaveCount(9)
-    await expect(page.locator('.trace-primary').filter({ hasText: 'BOT 2' })).toHaveCount(1)
-    await expect(page.locator('.trace-primary').filter({ hasText: 'BOT 2' })).toHaveText('BOT 2')
-    await expect(page.locator('.trace-archetype').filter({ hasText: /.+/ }).first()).not.toContainText('…')
-    await expect(page.locator('.history-table')).toBeVisible()
+    await page.getByRole('button', { name: 'FLOOR' }).click()
+    await expect(page.locator('.board-row:not(.is-empty)')).toHaveCount(9)
+    await expect(page.locator('.board-name').filter({ hasText: 'BOT 2' })).toHaveCount(1)
+    await page.getByRole('button', { name: 'CHRONICLE' }).click()
+    await expect(page.locator('.chronicle-table')).toBeVisible()
     await page.screenshot({ path: MOBILE_SCREENSHOT })
     await recordInteractionVideo(page)
   })

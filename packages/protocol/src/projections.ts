@@ -242,6 +242,10 @@ export type PublicProjection = PublicGameProjection;
 export const PhaseSchema = strictObject({
   phaseId: PhaseIdSchema,
   kind: PhaseKindSchema,
+  /** Epoch milliseconds when the server closes this phase, if it is timed. */
+  deadline: NonNegativeIntegerSchema.optional(),
+  /** Full duration of this phase in milliseconds, if it is timed. */
+  durationMs: NonNegativeIntegerSchema.optional(),
 }).strict();
 export type Phase = z.infer<typeof PhaseSchema>;
 

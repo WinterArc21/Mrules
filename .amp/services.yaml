@@ -6,5 +6,5 @@ services:
       title: Minority Rule
       description: Minority Rule web client
   server:
-    command: 'PATH="${HOME}/.cache/minority-rule/node-v22.13.1/node_modules/node/bin:${PATH}" HOST=0.0.0.0 PORT="$PORT" LOG_LEVEL=info BOT_DELAY_MS=80 PHASE_TIMEOUT_MS=5000 pnpm --filter @minority/server dev'
+    command: 'PATH="${HOME}/.cache/minority-rule/node-v22.13.1/node_modules/node/bin:${PATH}" HOST=0.0.0.0 PORT="$PORT" LOG_LEVEL=info BOT_DELAY_MS=80 FORECAST_TIMEOUT_MS=60000 FINAL_TIMEOUT_MS=60000 SWITCH_TIMEOUT_MS=20000 pnpm --filter @minority/server dev'
     port: 3000

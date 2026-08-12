@@ -226,6 +226,30 @@ describe('Minority Rule pure domain', () => {
     expect(projectPublic(state).phase).toBe('finished')
   })
 
+  it('removes a seat that used Hide from the pre-Switch tally', () => {
+    const forecasts = PLAYER_IDS.map(() => 'A' as Side)
+    const finals = PLAYER_IDS.map((_, index) => ({
+      side: index < 6 ? ('A' as Side) : ('B' as Side),
+      wager: 0,
+      ...(index === 0 ? { hide: true } : {}),
+    }))
+    let state = createGame()
+    PLAYER_IDS.forEach((id, index) => {
+      state = send(state, { type: 'forecast', playerId: id, side: forecasts[index] as Side })
+    })
+    PLAYER_IDS.forEach((id, index) => {
+      state = send(state, { type: 'final', playerId: id, ...(finals[index] as { side: Side; wager: number; hide?: boolean }) })
+    })
+    expect(state.phase).toBe('switch')
+    // Seat 1 voted A with Hide: the tally shows 5 A instead of 6.
+    expect(state.finalTally).toEqual({ A: 5, B: 3 })
+    // Resolution still counts the hidden seat.
+    PLAYER_IDS.forEach((id) => {
+      state = send(state, { type: 'switch', playerId: id, decision: 'stay' })
+    })
+    expect(state.lastResolution?.effectiveTally).toEqual({ A: 6, B: 3 })
+  })
+
   it('finishes exactly after eight rounds and exposes final rankings', () => {
     const state = finishByTimeouts(createGame({ seed: 1234 }))
     const view = projectPublic(state)

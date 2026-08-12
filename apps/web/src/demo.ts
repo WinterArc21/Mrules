@@ -4,6 +4,7 @@ import {
   type AbilityStatus,
   type CurrentRoundProjection,
   type DisplaySide,
+  type PhaseKind,
   type ResolvedRoundHistory,
   type SafeState,
   type SessionCommand,
@@ -12,9 +13,17 @@ import {
 } from './protocol'
 import type { ClientSnapshot, SessionClientLike } from './transport'
 
-const DEMO_SESSION_ID = 'fault-line-demo'
+const DEMO_SESSION_ID = 'chamber-demo'
 const DEMO_PLAYER_ID = 'seat-01'
 const DEMO_NAMES = ['NORTH', 'ECHO', 'VECTOR', 'NINE', 'SILT', 'INDEX', 'DELTA', 'NULL', 'TRACE']
+
+/** Journey timings. The real server owns these in a live match. */
+const PHASE_DURATIONS_MS: Partial<Record<PhaseKind, number>> = {
+  forecast: 60_000,
+  final: 60_000,
+  switch: 20_000,
+  replay: 20_000,
+}
 
 function count(submitted: number, eligible = 9): SubmissionCount {
   return { submitted, eligible }
@@ -70,10 +79,15 @@ function phaseState(
     pending,
     ...selfOverrides,
   }
+  const durationMs = PHASE_DURATIONS_MS[kind]
   return {
     sessionId: DEMO_SESSION_ID,
     revision,
-    phase: { phaseId: `demo-r${round}-${kind}-${revision}`, kind },
+    phase: {
+      phaseId: `demo-r${round}-${kind}-${revision}`,
+      kind,
+      ...(durationMs === undefined ? {} : { deadline: Date.now() + durationMs, durationMs }),
+    },
     public: {
       players: publicPlayers,
       currentRound: current,
@@ -131,6 +145,8 @@ export class DemoClient implements SessionClientLike {
   private revision = 0
 
   private history: ResolvedRoundHistory[] = []
+
+  private phaseTimer: ReturnType<typeof setTimeout> | undefined
 
   public getSnapshot(): ClientSnapshot {
     return this.state
@@ -237,6 +253,7 @@ export class DemoClient implements SessionClientLike {
   }
 
   public reset(): void {
+    this.clearPhaseTimer()
     this.round = 1
     this.revision = 0
     this.history = []
@@ -284,8 +301,53 @@ export class DemoClient implements SessionClientLike {
     )
   }
 
+  /**
+   * When the local deadline passes, do what the server would do: apply a
+   * default action for the seat and move the round forward.
+   */
+  private schedulePhaseTimer(state: SafeState): void {
+    this.clearPhaseTimer()
+    const durationMs = state.phase.durationMs
+    if (durationMs === undefined) {
+      return
+    }
+    this.phaseTimer = setTimeout(() => {
+      const current = this.state.state
+      if (current === null || current.phase.phaseId !== state.phase.phaseId) {
+        return
+      }
+      switch (current.phase.kind) {
+        case 'forecast':
+          this.sendCommand({ name: 'forecast.submit', payload: { side: 'yes', wager: 1 } })
+          return
+        case 'final':
+          this.sendCommand({
+            name: 'final.submit',
+            payload: { side: current.self.pending.forecast?.side ?? 'yes', useHide: false },
+          })
+          return
+        case 'switch':
+          this.sendCommand({ name: 'switch.submit', payload: { useSwitch: false } })
+          return
+        case 'replay':
+          this.advanceReplay()
+          return
+        default:
+          return
+      }
+    }, durationMs)
+  }
+
+  private clearPhaseTimer(): void {
+    if (this.phaseTimer !== undefined) {
+      clearTimeout(this.phaseTimer)
+      this.phaseTimer = undefined
+    }
+  }
+
   private updateState(state: SafeState): void {
     this.state = { ...this.state, state, error: null, status: 'online' }
+    this.schedulePhaseTimer(state)
     this.notify()
   }
 

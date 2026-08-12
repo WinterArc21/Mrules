@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { DemoClient } from './demo'
 import {
@@ -9,6 +9,7 @@ import {
   type DisplaySide,
   type PhaseKind,
   type PublicPlayer,
+  type ResolvedPlayerResult,
   type ResolvedRoundHistory,
   type SafeState,
   type SessionCommand,
@@ -19,7 +20,7 @@ import {
 import { SessionClient, type ClientSnapshot, type SessionClientLike } from './transport'
 import './styles.css'
 
-type Tab = 'arena' | 'trace' | 'rank'
+type Tab = 'table' | 'ledger' | 'chronicle'
 
 type ExtendedPublicProjection = SafeState['public'] & {
   readonly tally?: Tally
@@ -29,18 +30,43 @@ type ExtendedPublicProjection = SafeState['public'] & {
 
 const TOTAL_ROUNDS = 8
 const PLAYER_TOTAL = 9
+const VERDICT_AUTO_MS = 15_000
 
 const PHASE_LABELS: Record<PhaseKind, string> = {
-  lobby: 'LOBBY',
+  lobby: 'ASSEMBLY',
   forecast: 'FORECAST',
   final: 'FINAL VOTE',
-  switch: 'PRE-SWITCH',
-  replay: 'RESOLUTION',
-  finished: 'FINISHED',
+  switch: 'SWITCH WINDOW',
+  replay: 'VERDICT',
+  finished: 'ADJOURNED',
 }
+
+const PHASE_STEP: Record<PhaseKind, number> = {
+  lobby: 0,
+  forecast: 1,
+  final: 2,
+  switch: 3,
+  replay: 4,
+  finished: 4,
+}
+
+/* ------------------------------------------------------------------ */
+/* State helpers                                                       */
+/* ------------------------------------------------------------------ */
 
 function displayNameFor(players: readonly PublicPlayer[], playerId: string): string {
   return players.find((player) => player.playerId === playerId)?.displayName ?? playerId.slice(0, 8).toUpperCase()
+}
+
+function nameParts(displayName: string): { readonly primary: string; readonly secondary?: string } {
+  const separator = displayName.indexOf(' · ')
+  if (separator === -1) {
+    return { primary: displayName.toUpperCase() }
+  }
+  return {
+    primary: displayName.slice(0, separator).toUpperCase(),
+    secondary: displayName.slice(separator + 3).toUpperCase(),
+  }
 }
 
 function currentRound(state: SafeState): CurrentRoundProjection | null {
@@ -66,10 +92,6 @@ function completedRoundsFor(state: SafeState): number {
   )
 }
 
-function roundCounterParts(state: SafeState): { readonly completed: number; readonly total: number } {
-  return { completed: completedRoundsFor(state), total: TOTAL_ROUNDS }
-}
-
 function paddedRoundCounter(value: number): string {
   return String(value).padStart(2, '0')
 }
@@ -83,20 +105,51 @@ function countsFor(state: SafeState, phase: 'forecast' | 'final' | 'switch'): Su
   }
 }
 
-function optionalTally(state: SafeState, key: 'forecast' | 'final'): Tally | undefined {
+function finalTallyFor(state: SafeState): Tally | undefined {
   const current = currentRound(state) as (CurrentRoundProjection & { readonly tally?: Tally }) | null
-  const publicProjection = state.public as ExtendedPublicProjection & { readonly tally?: Tally; readonly forecastTally?: Tally; readonly finalTally?: Tally }
-  return key === 'forecast'
-    ? current?.forecastTally ?? publicProjection.forecastTally
-    : current?.finalTally ?? current?.tally ?? publicProjection.finalTally ?? publicProjection.tally
+  const publicProjection = state.public as ExtendedPublicProjection
+  return current?.finalTally ?? current?.tally ?? publicProjection.finalTally ?? publicProjection.tally
+}
+
+function forecastTallyFor(state: SafeState): Tally | undefined {
+  const current = currentRound(state)
+  if (current?.forecastTally !== undefined) {
+    return current.forecastTally
+  }
+  const publicProjection = state.public as ExtendedPublicProjection
+  if (publicProjection.forecastTally !== undefined) {
+    return publicProjection.forecastTally
+  }
+  const known = state.public.players.filter((player) => player.forecast !== undefined)
+  if (known.length === 0) {
+    return undefined
+  }
+  const a = known.filter((player) => player.forecast === 'yes').length
+  return { A: a, B: known.length - a }
 }
 
 function latestHistory(state: SafeState): ResolvedRoundHistory | undefined {
   return state.public.resolvedHistory[state.public.resolvedHistory.length - 1]
 }
 
-function resultForPlayer(history: ResolvedRoundHistory | undefined, playerId: string) {
+function resultForPlayer(history: ResolvedRoundHistory | undefined, playerId: string): ResolvedPlayerResult | undefined {
   return history?.results.find((result) => result.playerId === playerId)
+}
+
+function minoritySideFor(history: ResolvedRoundHistory): DisplaySide {
+  const scorer = history.results.find((result) => result.scoreGain > 0 && result.effectiveSide !== 'hidden')
+  if (scorer !== undefined && scorer.effectiveSide !== 'hidden') {
+    return fromWireSide(scorer.effectiveSide)
+  }
+  const visibleA = history.results.filter((result) => result.effectiveSide === 'yes').length
+  const visibleB = history.results.filter((result) => result.effectiveSide === 'no').length
+  return visibleA <= visibleB ? 'A' : 'B'
+}
+
+function resolvedTallyFor(history: ResolvedRoundHistory): { readonly a: number; readonly b: number; readonly hidden: number } {
+  const a = history.results.filter((result) => result.effectiveSide === 'yes').length
+  const b = history.results.filter((result) => result.effectiveSide === 'no').length
+  return { a, b, hidden: history.results.length - a - b }
 }
 
 function completeRankingFor(state: SafeState): readonly Standing[] | null {
@@ -163,18 +216,54 @@ function phaseAnnouncement(state: SafeState | null): string {
   return `${PHASE_LABELS[state.phase.kind]}. Round ${state.phase.kind === 'lobby' ? 'lobby' : `${completedRoundsFor(state)} of ${TOTAL_ROUNDS}`}.`
 }
 
-function statusForAbility(status: AbilityStatus, pending: boolean, round: number | undefined): string {
+function statusForAbility(status: AbilityStatus, pending: boolean): string {
   if (pending) {
     return 'ARMED'
   }
   if (status === 'exhausted') {
-    return `SPENT R${round ?? '—'}`
+    return 'SPENT'
   }
   if (status === 'available') {
-    return 'AVAILABLE'
+    return 'HELD'
   }
-  return 'UNAVAILABLE'
+  return 'CLOSED'
 }
+
+/* ------------------------------------------------------------------ */
+/* Timing hooks                                                        */
+/* ------------------------------------------------------------------ */
+
+/** Remaining milliseconds until the phase deadline, or null when untimed. */
+function useCountdown(deadline: number | undefined): number | null {
+  const [remaining, setRemaining] = useState<number | null>(() =>
+    deadline === undefined ? null : Math.max(0, deadline - Date.now()),
+  )
+
+  useEffect(() => {
+    if (deadline === undefined) {
+      setRemaining(null)
+      return
+    }
+    setRemaining(Math.max(0, deadline - Date.now()))
+    const timer = setInterval(() => {
+      setRemaining(Math.max(0, deadline - Date.now()))
+    }, 200)
+    return () => clearInterval(timer)
+  }, [deadline])
+
+  return remaining
+}
+
+function secondsLabel(remainingMs: number): string {
+  const totalSeconds = Math.ceil(remainingMs / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
+/* ------------------------------------------------------------------ */
+/* App shell                                                           */
+/* ------------------------------------------------------------------ */
 
 function useClientSnapshot(client: SessionClientLike): ClientSnapshot {
   const [snapshot, setSnapshot] = useState(() => client.getSnapshot())
@@ -199,7 +288,7 @@ function App(): React.JSX.Element {
 
   useEffect(() => {
     if (snapshot.state !== null) {
-      document.title = `${PHASE_LABELS[snapshot.state.phase.kind]} · THE FAULT LINE`
+      document.title = `${PHASE_LABELS[snapshot.state.phase.kind]} · MINORITY RULE`
     }
   }, [snapshot.state])
 
@@ -229,7 +318,7 @@ function App(): React.JSX.Element {
         {phaseAnnouncement(snapshot.state)}
       </div>
       {snapshot.state === null ? (
-        <LobbyScreen
+        <EntranceScreen
           demoMode={demoMode}
           displayName={displayName}
           sessionCode={sessionCode}
@@ -247,7 +336,11 @@ function App(): React.JSX.Element {
   )
 }
 
-interface LobbyScreenProps {
+/* ------------------------------------------------------------------ */
+/* Entrance                                                            */
+/* ------------------------------------------------------------------ */
+
+interface EntranceScreenProps {
   readonly demoMode: boolean
   readonly displayName: string
   readonly sessionCode: string
@@ -259,7 +352,14 @@ interface LobbyScreenProps {
   readonly onJoin: (event: FormEvent<HTMLFormElement>) => void
 }
 
-function LobbyScreen({
+const JOURNEY_STEPS: readonly { readonly numeral: string; readonly name: string; readonly time: string; readonly copy: string }[] = [
+  { numeral: 'I', name: 'FORECAST', time: '60 SEC', copy: 'Declare the side you lean toward. Every lean goes public.' },
+  { numeral: 'II', name: 'FINAL VOTE', time: '60 SEC', copy: 'The leans are public. Vote in secret. Veil it with Hide.' },
+  { numeral: 'III', name: 'SWITCH', time: '20 SEC', copy: 'The tally is out. Hold your side, or use your one Switch.' },
+  { numeral: 'IV', name: 'VERDICT', time: '—', copy: 'The minority earns twice its pledge. The majority earns nothing.' },
+]
+
+function EntranceScreen({
   demoMode,
   displayName,
   sessionCode,
@@ -269,76 +369,95 @@ function LobbyScreen({
   onSessionCodeChange,
   onCreate,
   onJoin,
-}: LobbyScreenProps): React.JSX.Element {
+}: EntranceScreenProps): React.JSX.Element {
   return (
-    <main className="lobby-screen page-texture">
-      <header className="lobby-masthead">
+    <main className="entrance-screen">
+      <header className="entrance-masthead">
         <div className="brand-lockup">
-          <span className="brand-mark" aria-hidden="true">//</span>
-          <span>THE FAULT LINE</span>
+          <span className="brand-sigil" aria-hidden="true">◆</span>
+          <span>MINORITY RULE</span>
         </div>
         <div className="connection-readout">
           <span className={`status-dot status-${status}`} aria-hidden="true" />
           {connectionLabel(status)}
         </div>
       </header>
-      <section className="lobby-hero" aria-labelledby="lobby-title">
-        <div className="section-kicker">REAL-TIME MINORITY RULE / 09 SEATS / 08 ROUNDS</div>
-        <h1 id="lobby-title">Pick the side<br /><em>no one picks.</em></h1>
-        <p className="hero-copy">Nine traces. One minority. The field does not forgive a late read.</p>
+
+      <section className="entrance-hero" aria-labelledby="entrance-title">
+        <p className="entrance-kicker">NINE SEATS · EIGHT ROUNDS · ONE CHAMBER</p>
+        <h1 id="entrance-title">Pick the side<br /><em>no one picks.</em></h1>
+        <p className="entrance-sub">Conviction over consensus. The fewest win.</p>
       </section>
-      <section className="lobby-entry" aria-label="Session entry">
-        <div className="entry-column">
-          <form onSubmit={onCreate} className="entry-form">
-            <label htmlFor="display-name">Display name</label>
-            <input
-              id="display-name"
-              value={displayName}
-              onChange={(event) => onDisplayNameChange(event.target.value)}
-              maxLength={64}
-              autoComplete="nickname"
-              placeholder="YOUR TRACE"
-              required
-            />
-            <button className="action-button action-primary" type="submit" disabled={demoMode}>
-              <span>{demoMode ? 'DEMO CHANNEL ACTIVE' : 'CREATE SESSION'}</span><span aria-hidden="true">↗</span>
-            </button>
-          </form>
-        </div>
+
+      <section className="entrance-entry" aria-label="Session entry">
+        <form onSubmit={onCreate} className="entry-card">
+          <h2>Open a chamber</h2>
+          <label htmlFor="display-name">Your name on the floor</label>
+          <input
+            id="display-name"
+            value={displayName}
+            onChange={(event) => onDisplayNameChange(event.target.value)}
+            maxLength={64}
+            autoComplete="nickname"
+            placeholder="EARN A NAME"
+            required
+          />
+          <button className="action-button action-primary" type="submit" disabled={demoMode}>
+            {demoMode ? 'DEMO IN SESSION' : 'TAKE THE FIRST SEAT'}
+          </button>
+        </form>
         <div className="entry-rule" aria-hidden="true"><span>OR</span></div>
-        <div className="entry-column">
-          <form onSubmit={onJoin} className="entry-form">
-            <label htmlFor="session-code">Session code</label>
-            <input
-              id="session-code"
-              value={sessionCode}
-              onChange={(event) => onSessionCodeChange(event.target.value)}
-              maxLength={128}
-              autoCapitalize="none"
-              placeholder="PASTE CODE"
-              disabled={demoMode}
-            />
-            <button className="action-button action-secondary" type="submit" disabled={demoMode}>
-              <span>JOIN SESSION</span><span aria-hidden="true">→</span>
-            </button>
-          </form>
-        </div>
+        <form onSubmit={onJoin} className="entry-card">
+          <h2>Enter by invitation</h2>
+          <label htmlFor="session-code">Chamber code</label>
+          <input
+            id="session-code"
+            value={sessionCode}
+            onChange={(event) => onSessionCodeChange(event.target.value)}
+            maxLength={128}
+            autoCapitalize="none"
+            placeholder="PASTE CODE"
+            disabled={demoMode}
+          />
+          <button className="action-button action-secondary" type="submit" disabled={demoMode}>
+            ENTER THE CHAMBER
+          </button>
+        </form>
       </section>
+
+      <section className="journey-strip" aria-label="How a round plays">
+        {JOURNEY_STEPS.map((step) => (
+          <div key={step.numeral} className="journey-step">
+            <span className="journey-numeral">{step.numeral}</span>
+            <span className="journey-name">{step.name}</span>
+            <span className="journey-time">{step.time}</span>
+            <span className="journey-copy">{step.copy}</span>
+          </div>
+        ))}
+      </section>
+
       {demoMode ? (
         <div className="demo-strip" role="status">
           <span className="signal-chip">LOCAL DEMO</span>
-          <span>Real HTTP / WebSocket transport stays the default. Remove <code>?demo=1</code> to connect.</span>
+          <span>Remove <code>?demo=1</code> to play against the live server.</span>
         </div>
       ) : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      <footer className="lobby-footer">
-        <span>PROTOCOL / V1</span>
-        <span>FORECAST → FINAL → SWITCH → RESOLUTION</span>
+
+      <footer className="entrance-footer">
+        <span>SEALED BALLOTS</span>
+        <span aria-hidden="true">◆</span>
         <span>NO PARTIAL REVEALS</span>
+        <span aria-hidden="true">◆</span>
+        <span>ONE HIDE · ONE SWITCH</span>
       </footer>
     </main>
   )
 }
+
+/* ------------------------------------------------------------------ */
+/* Game shell                                                          */
+/* ------------------------------------------------------------------ */
 
 interface GameShellProps {
   readonly client: SessionClientLike
@@ -348,13 +467,21 @@ interface GameShellProps {
 
 function GameShell({ client, snapshot, demoMode }: GameShellProps): React.JSX.Element {
   const state = snapshot.state as SafeState
-  const [tab, setTab] = useState<Tab>('arena')
+  const [tab, setTab] = useState<Tab>('table')
   const [actionError, setActionError] = useState<string | null>(null)
   const [forecastSide, setForecastSide] = useState<DisplaySide>('A')
   const [wager, setWager] = useState(1)
   const [finalSide, setFinalSide] = useState<DisplaySide>('A')
   const [useHide, setUseHide] = useState(false)
   const [useSwitch, setUseSwitch] = useState(false)
+  const [ackedRounds, setAckedRounds] = useState<number | null>(null)
+
+  const historyLength = state.public.resolvedHistory.length
+
+  // Seed once per shell mount; a reload must not replay old verdicts.
+  useEffect(() => {
+    setAckedRounds((current) => (current === null ? historyLength : current))
+  }, [])
 
   useEffect(() => {
     const forecast = state.self.pending.forecast
@@ -402,17 +529,26 @@ function GameShell({ client, snapshot, demoMode }: GameShellProps): React.JSX.El
     }
   }
 
-  const faultStyle = {
-    '--fault-position': `${48 + ((state.revision * 7) % 14)}%`,
-  } as CSSProperties
+  const verdictHistory = latestHistory(state)
+  const showVerdict = verdictHistory !== undefined
+    && ackedRounds !== null
+    && historyLength > ackedRounds
+    && (state.phase.kind === 'forecast' || state.phase.kind === 'replay' || state.phase.kind === 'finished')
+
+  function continueFromVerdict(): void {
+    setAckedRounds(historyLength)
+    if (state.phase.kind === 'replay' && client instanceof DemoClient) {
+      client.advanceReplay()
+    }
+  }
 
   return (
-    <div className="game-shell" style={faultStyle} onKeyDown={handleKeyDown}>
+    <div className="game-shell" onKeyDown={handleKeyDown}>
       <TopBar state={state} status={snapshot.status} error={snapshot.error} demoMode={demoMode} onExit={client.reset} />
       <MobileTabs active={tab} onChange={setTab} />
-      <main className={`game-main active-${tab}`}>
-        <TraceArena state={state} />
-        <ActionRail
+      <main className={`chamber-main active-${tab}`}>
+        <TableStage state={state} />
+        <Dossier
           state={state}
           client={client}
           actionError={actionError}
@@ -429,10 +565,17 @@ function GameShell({ client, snapshot, demoMode }: GameShellProps): React.JSX.El
           onSend={send}
         />
       </main>
-      <BottomLedger state={state} activeTab={tab} />
+      <BottomLedgers state={state} activeTab={tab} />
+      {showVerdict && verdictHistory !== undefined ? (
+        <VerdictOverlay state={state} history={verdictHistory} onContinue={continueFromVerdict} />
+      ) : null}
     </div>
   )
 }
+
+/* ------------------------------------------------------------------ */
+/* Top bar and tabs                                                    */
+/* ------------------------------------------------------------------ */
 
 interface TopBarProps {
   readonly state: SafeState
@@ -443,24 +586,31 @@ interface TopBarProps {
 }
 
 function TopBar({ state, status, error, demoMode, onExit }: TopBarProps): React.JSX.Element {
-  const counter = roundCounterParts(state)
+  const completed = completedRoundsFor(state)
+  const remaining = useCountdown(state.phase.deadline)
+  const urgent = remaining !== null && (state.phase.kind === 'switch' || remaining < 10_000)
   return (
     <header className="top-bar">
-      <div className="top-brand"><span className="brand-mark" aria-hidden="true">//</span><span>THE FAULT LINE</span></div>
+      <div className="top-brand"><span className="brand-sigil" aria-hidden="true">◆</span><span>MINORITY RULE</span></div>
       <div className="top-center">
         <span className="top-label">ROUND</span>
-        <strong className="round-counter" aria-label={`ROUND ${paddedRoundCounter(counter.completed)} / ${paddedRoundCounter(counter.total)}`}>
-          {paddedRoundCounter(counter.completed)}<small> / {paddedRoundCounter(counter.total)}</small>
+        <strong className="round-counter" aria-label={`ROUND ${paddedRoundCounter(completed)} / ${paddedRoundCounter(TOTAL_ROUNDS)}`}>
+          {paddedRoundCounter(completed)}<small> / {paddedRoundCounter(TOTAL_ROUNDS)}</small>
         </strong>
         <span className="top-divider" aria-hidden="true" />
         <span className="top-label">PHASE</span>
         <strong className="phase-word">{PHASE_LABELS[state.phase.kind]}</strong>
+        {remaining !== null ? (
+          <span className={`top-timer ${urgent ? 'is-urgent' : ''}`} aria-label={`Time left ${secondsLabel(remaining)}`}>
+            {secondsLabel(remaining)}
+          </span>
+        ) : null}
       </div>
       <div className="top-status">
         <span className={`status-dot status-${status}`} aria-hidden="true" />
         <span>{connectionLabel(status)}</span>
         {demoMode ? <span className="signal-chip">DEMO</span> : null}
-        <button className="text-button" type="button" onClick={onExit}>EXIT</button>
+        <button className="text-button" type="button" onClick={onExit}>LEAVE</button>
       </div>
       {error ? <div className="top-error" role="status">{error}</div> : null}
     </header>
@@ -474,108 +624,229 @@ interface MobileTabsProps {
 
 function MobileTabs({ active, onChange }: MobileTabsProps): React.JSX.Element {
   const tabs: readonly { id: Tab; label: string }[] = [
-    { id: 'arena', label: 'ARENA' },
-    { id: 'trace', label: 'TRACE' },
-    { id: 'rank', label: 'RANK' },
+    { id: 'table', label: 'FLOOR' },
+    { id: 'ledger', label: 'LEDGER' },
+    { id: 'chronicle', label: 'CHRONICLE' },
   ]
   return (
     <nav className="mobile-tabs" aria-label="Game views">
-      {tabs.map((tab) => (
-        <button key={tab.id} className={active === tab.id ? 'is-active' : ''} type="button" onClick={() => onChange(tab.id)} aria-current={active === tab.id ? 'page' : undefined}>
-          {tab.label}
+      {tabs.map((item) => (
+        <button key={item.id} className={active === item.id ? 'is-active' : ''} type="button" onClick={() => onChange(item.id)} aria-current={active === item.id ? 'page' : undefined}>
+          {item.label}
         </button>
       ))}
     </nav>
   )
 }
 
-interface TraceArenaProps {
-  readonly state: SafeState
-}
+/* ------------------------------------------------------------------ */
+/* The floor: phase banner + commitment board                          */
+/* ------------------------------------------------------------------ */
 
-function TraceArena({ state }: TraceArenaProps): React.JSX.Element {
-  const history = latestHistory(state)
-  const resolved = state.phase.kind === 'replay' || state.phase.kind === 'finished'
-  const finished = state.phase.kind === 'finished'
+function TableStage({ state }: { readonly state: SafeState }): React.JSX.Element {
+  const seats: readonly (PublicPlayer | null)[] = [
+    ...state.public.players,
+    ...Array.from({ length: Math.max(0, PLAYER_TOTAL - state.public.players.length) }, () => null),
+  ]
   return (
-    <section className="arena-panel" aria-labelledby="arena-title">
-      <div className="arena-heading">
-        <div>
-          <span className="section-kicker">{finished ? 'FINAL FIELD / 09 HORIZONTAL TRACES' : 'LIVE FIELD / 09 HORIZONTAL TRACES'}</span>
-          <h1 id="arena-title">{state.phase.kind === 'lobby' ? 'Stand by.' : finished ? 'Read the final trace.' : 'Choose your fault.'}</h1>
+    <section className="table-stage" aria-labelledby="table-title">
+      <h1 id="table-title" className="sr-only">The floor</h1>
+      <CenterStage state={state} />
+      <div className="board" aria-label="Nine seats">
+        <div className="board-head" aria-hidden="true">
+          <span className="board-head-num">SEAT</span>
+          <span className="board-head-name">NAME</span>
+          <span className="board-head-track"><b className="head-a">A</b><i /><b className="head-b">B</b></span>
+          <span className="board-head-status">STATUS</span>
         </div>
-        <div className="arena-key" aria-label="Side legend">
-          <span className="legend-item legend-a"><i aria-hidden="true" /> A / YES</span>
-          <span className="legend-item legend-b"><i aria-hidden="true" /> B / NO</span>
-        </div>
-      </div>
-      <div className="trace-field" aria-label="Nine seat traces">
-        <div className="field-side-label field-side-a">A</div>
-        <div className="field-side-label field-side-b">B</div>
-        <div className="fault-line" aria-hidden="true"><span>FAULT</span></div>
-        {state.public.players.map((player, index) => (
-          <TraceRow
-            key={player.playerId}
+        {seats.map((player, index) => (
+          <BoardRow
+            key={player?.playerId ?? `empty-${index}`}
             player={player}
             index={index}
-            self={player.playerId === state.self.playerId}
-            phase={state.phase.kind}
-            history={history}
-            resolved={resolved}
+            state={state}
           />
         ))}
       </div>
-      <div className="arena-footnote">
-        <span>FAULT LINE DRIFTS BETWEEN READS</span>
-        <span className="mono">REV {String(state.revision).padStart(3, '0')}</span>
+      <div className="table-legend" aria-label="Side legend">
+        <span className="legend-item legend-a"><i aria-hidden="true" /> SIDE A</span>
+        <span className="legend-item legend-b"><i aria-hidden="true" /> SIDE B</span>
       </div>
     </section>
   )
 }
 
-interface TraceRowProps {
-  readonly player: PublicPlayer
+interface BoardRowProps {
+  readonly player: PublicPlayer | null
   readonly index: number
-  readonly self: boolean
-  readonly phase: PhaseKind
-  readonly history: ResolvedRoundHistory | undefined
-  readonly resolved: boolean
+  readonly state: SafeState
 }
 
-function traceLabelFor(player: PublicPlayer): { readonly primary: string; readonly secondary?: string } {
-  const separator = player.displayName.indexOf(' · ')
-  if (separator === -1) {
-    return { primary: player.displayName.toUpperCase() }
+function BoardRow({ player, index, state }: BoardRowProps): React.JSX.Element {
+  const seatNumber = String(index + 1).padStart(2, '0')
+  if (player === null) {
+    return (
+      <div className="board-row is-empty">
+        <span className="board-num">{seatNumber}</span>
+        <span className="board-name">OPEN SEAT</span>
+        <div className="board-track" aria-hidden="true"><i className="track-axis" /></div>
+        <span className="board-status">·</span>
+      </div>
+    )
   }
-  return {
-    primary: player.displayName.slice(0, separator).toUpperCase(),
-    secondary: player.displayName.slice(separator + 3).toUpperCase(),
-  }
-}
 
-function TraceRow({ player, index, self, phase, history, resolved }: TraceRowProps): React.JSX.Element {
-  const result = resultForPlayer(history, player.playerId)
-  const visibleSide = result?.effectiveSide === 'hidden' ? null : result?.effectiveSide === undefined ? null : fromWireSide(result.effectiveSide)
-  const forecast = player.forecast === undefined ? (result === undefined ? null : fromWireSide(result.forecast.side)) : fromWireSide(player.forecast)
-  const markerSide = resolved ? visibleSide : phase === 'final' && forecast !== null ? forecast : phase === 'forecast' && self ? forecast : null
-  const signal = phase === 'forecast' ? (self ? 'LOCAL READY' : 'READING') : phase === 'final' ? (forecast === null ? (self ? 'PRIVATE' : 'SEALED') : `FCAST ${forecast}`) : phase === 'switch' ? (self ? 'ROUTE OPEN' : 'PHANTOM') : visibleSide ?? 'HIDDEN'
-  const label = traceLabelFor(player)
+  const self = player.playerId === state.self.playerId
+  const phase = state.phase.kind
+  const resolved = phase === 'replay' || phase === 'finished'
+  const result = resolved ? resultForPlayer(latestHistory(state), player.playerId) : undefined
+  const resolvedSide = result === undefined || result.effectiveSide === 'hidden' ? null : fromWireSide(result.effectiveSide)
+  const hidden = result?.effectiveSide === 'hidden'
+  const lean = player.forecast === undefined ? null : fromWireSide(player.forecast)
+  const shownSide = resolved ? resolvedSide : lean
+  const label = nameParts(player.displayName)
+
+  const sideClass = hidden ? 'is-hidden' : shownSide === 'A' ? 'on-a' : shownSide === 'B' ? 'on-b' : ''
+  const status = resolved
+    ? hidden ? 'VEILED' : resolvedSide === null ? '—' : `SIDE ${resolvedSide}`
+    : lean !== null ? `LEAN ${lean}` : phase === 'forecast' ? 'CHOOSING' : '·'
+
   return (
-    <div className={`trace-row ${self ? 'is-self' : ''} ${phase === 'final' && forecast !== null ? 'forecast-only' : ''} ${markerSide === 'A' ? 'on-a' : markerSide === 'B' ? 'on-b' : ''}`}>
-      <span className="trace-index">{String(index + 1).padStart(2, '0')}</span>
-      <span className="trace-name">
-        <span className="trace-primary">{label.primary}</span>
-        {label.secondary ? <span className="trace-archetype">{label.secondary}</span> : null}
-        {self ? <b> / YOU</b> : null}
+    <div className={`board-row ${self ? 'is-self' : ''} ${sideClass}`} data-seat={index + 1}>
+      <span className="board-num">{seatNumber}</span>
+      <span className="board-name">
+        {label.primary}{self ? <b> · YOU</b> : null}
+        {label.secondary ? <small>{label.secondary}</small> : null}
       </span>
-      <span className="trace-rule" aria-hidden="true"><i className="trace-pulse" /></span>
-      <span className="trace-signal">{signal}</span>
-      <span className="trace-state" aria-label={player.playerId}>{player.playerId === '' ? '—' : '●'}</span>
+      <div className="board-track" aria-hidden="true">
+        <i className="track-axis" />
+        <span className="board-marker">{hidden ? '?' : shownSide ?? '·'}</span>
+      </div>
+      <span className="board-status">{status}</span>
     </div>
   )
 }
 
-interface ActionRailProps {
+/* ------------------------------------------------------------------ */
+/* Phase banner                                                        */
+/* ------------------------------------------------------------------ */
+
+function TimeBar({ remaining, duration, urgent }: { readonly remaining: number | null; readonly duration: number | undefined; readonly urgent: boolean }): React.JSX.Element | null {
+  if (remaining === null || duration === undefined || duration <= 0) {
+    return null
+  }
+  const fraction = Math.max(0, Math.min(1, remaining / duration))
+  return (
+    <div className={`time-bar ${urgent ? 'is-urgent' : ''}`} aria-hidden="true">
+      <i style={{ width: `${(fraction * 100).toFixed(2)}%` }} />
+    </div>
+  )
+}
+
+function CenterStage({ state }: { readonly state: SafeState }): React.JSX.Element {
+  const phase = state.phase.kind
+  const remaining = useCountdown(state.phase.deadline)
+  const urgent = remaining !== null && (phase === 'switch' || remaining < 10_000)
+  const step = PHASE_STEP[phase]
+
+  return (
+    <div className={`center-stage stage-${phase}`}>
+      <div className="stage-content">
+        {step > 0 && phase !== 'finished' ? (
+          <span className="stage-step" aria-hidden="true">{['', 'I', 'II', 'III', 'IV'][step]}</span>
+        ) : null}
+        <StageBody state={state} />
+        {remaining !== null ? (
+          <span className={`stage-clock ${urgent ? 'is-urgent' : ''}`}>{secondsLabel(remaining)}</span>
+        ) : null}
+      </div>
+      <TimeBar remaining={remaining} duration={state.phase.durationMs} urgent={urgent} />
+    </div>
+  )
+}
+
+function StageBody({ state }: { readonly state: SafeState }): React.JSX.Element {
+  const phase = state.phase.kind
+  if (phase === 'lobby') {
+    const occupied = state.public.players.length
+    return (
+      <>
+        <h2 className="stage-title">The chamber<br /><em>assembles.</em></h2>
+        <p className="stage-count" data-testid="assembly-count">{String(occupied).padStart(2, '0')} / 09 SEATED</p>
+      </>
+    )
+  }
+  if (phase === 'forecast') {
+    const count = countsFor(state, 'forecast')
+    return (
+      <>
+        <h2 className="stage-title">Declare<br /><em>your lean.</em></h2>
+        <p className="stage-count">{String(count.submitted).padStart(2, '0')} / {String(count.eligible).padStart(2, '0')} SEALED</p>
+      </>
+    )
+  }
+  if (phase === 'final') {
+    const forecastTally = forecastTallyFor(state)
+    const count = countsFor(state, 'final')
+    return (
+      <>
+        <h2 className="stage-title">The leans<br /><em>are out.</em></h2>
+        {forecastTally !== undefined ? (
+          <div className="stage-tally" aria-label={`Forecast tally A ${forecastTally.A}, B ${forecastTally.B}`}>
+            <span className="tally-a">{forecastTally.A}</span>
+            <span className="tally-sep" aria-hidden="true">:</span>
+            <span className="tally-b">{forecastTally.B}</span>
+          </div>
+        ) : null}
+        <p className="stage-count">{String(count.submitted).padStart(2, '0')} / {String(count.eligible).padStart(2, '0')} VOTED</p>
+      </>
+    )
+  }
+  if (phase === 'switch') {
+    const tallyValue = finalTallyFor(state) ?? { A: 0, B: 0 }
+    const veiled = Math.max(0, state.public.players.length - tallyValue.A - tallyValue.B)
+    const count = countsFor(state, 'switch')
+    return (
+      <>
+        <h2 className="stage-title">The tally<br /><em>is out.</em></h2>
+        <div className="stage-tally is-large" aria-label={`Pre-switch tally A ${tallyValue.A}, B ${tallyValue.B}${veiled > 0 ? `, ${veiled} veiled` : ''}`}>
+          <span className="tally-a">{tallyValue.A}</span>
+          <span className="tally-sep" aria-hidden="true">:</span>
+          <span className="tally-b">{tallyValue.B}</span>
+          {veiled > 0 ? <span className="tally-hidden">+{veiled} VEILED</span> : null}
+        </div>
+        <p className="stage-count">{String(count.submitted).padStart(2, '0')} / {String(count.eligible).padStart(2, '0')} LOCKED</p>
+      </>
+    )
+  }
+  if (phase === 'replay') {
+    const history = latestHistory(state)
+    const minority = history === undefined ? null : minoritySideFor(history)
+    return (
+      <>
+        <h2 className="stage-title">The minority<br /><em>scores.</em></h2>
+        {minority !== null ? <p className={`stage-verdict side-${minority.toLowerCase()}`}>SIDE {minority}</p> : null}
+      </>
+    )
+  }
+  const ranking = completeRankingFor(state)
+  const champion = ranking?.[0]
+  return (
+    <>
+      <h2 className="stage-title">The chamber<br /><em>adjourns.</em></h2>
+      {champion !== undefined ? (
+        <p className="stage-champion">
+          <span className="champion-crown" aria-hidden="true">◆</span> {displayNameFor(state.public.players, champion.playerId)}
+        </p>
+      ) : null}
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* The dossier (private action rail)                                   */
+/* ------------------------------------------------------------------ */
+
+interface DossierProps {
   readonly state: SafeState
   readonly client: SessionClientLike
   readonly actionError: string | null
@@ -592,115 +863,107 @@ interface ActionRailProps {
   readonly onSend: (command: SessionCommand) => void
 }
 
-function ActionRail(props: ActionRailProps): React.JSX.Element {
+function Dossier(props: DossierProps): React.JSX.Element {
   const { state } = props
   return (
-    <aside className="action-rail" aria-label="Action rail">
-      <div className="rail-heading">
-        <span className="section-kicker">ACTION RAIL</span>
-        <span className="rail-phase">{PHASE_LABELS[state.phase.kind]}</span>
+    <aside className="dossier" aria-label="Your private dossier">
+      <div className="dossier-heading">
+        <span className="dossier-kicker">PRIVATE DOSSIER</span>
+        <span className="dossier-stats">
+          <span className="stat"><small>SCORE</small><strong>{state.self.score}</strong></span>
+          <span className="stat"><small>TOKENS</small><strong>{state.self.tokens}</strong></span>
+        </span>
       </div>
       {state.phase.kind === 'lobby' ? <LobbyAction {...props} /> : null}
       {state.phase.kind === 'forecast' ? <ForecastAction {...props} /> : null}
       {state.phase.kind === 'final' ? <FinalAction {...props} /> : null}
       {state.phase.kind === 'switch' ? <SwitchAction {...props} /> : null}
-      {state.phase.kind === 'replay' ? <ReplayAction {...props} /> : null}
+      {state.phase.kind === 'replay' ? <ReplayAction state={state} client={props.client} /> : null}
       {state.phase.kind === 'finished' ? <FinishedAction state={state} client={props.client} /> : null}
       {props.actionError ? <p className="action-error" role="alert">{props.actionError}</p> : null}
-      <AbilityRail state={state} />
+      <AbilityDock state={state} />
     </aside>
   )
 }
 
-function LobbyAction({ state, onSend }: ActionRailProps): React.JSX.Element {
+function LobbyAction({ state, onSend }: DossierProps): React.JSX.Element {
   const ready = state.public.players.length
   return (
-    <div className="rail-content lobby-action">
-      <div className="rail-number">00 <span>/ 08</span></div>
-      <h2>All traces<br /><em>in the field.</em></h2>
-      <p className="rail-copy">The match needs nine occupied seats. Once the phase starts, every action closes together.</p>
-      <div className="readiness-line"><span>OCCUPIED</span><strong>{String(ready).padStart(2, '0')} / 09</strong></div>
+    <div className="dossier-content">
+      <h2 className="dossier-title">Open<br /><em>the floor.</em></h2>
+      <p className="dossier-copy">Bots fill the empty seats. Nine sit before the first ballot opens.</p>
+      <div className="readiness-line"><span>SEATED</span><strong>{String(ready).padStart(2, '0')} / 09</strong></div>
       <button className="action-button action-primary full-width" type="button" onClick={() => onSend({ name: 'lobby.start', payload: {} })} disabled={ready < 1}>
-        <span>START MATCH</span><span aria-hidden="true">↗</span>
+        OPEN THE FLOOR
       </button>
     </div>
   )
 }
 
-function ForecastAction({ state, forecastSide, wager, onForecastSide, onWager, onSend }: ActionRailProps): React.JSX.Element {
-  const count = countsFor(state, 'forecast')
+function ForecastAction({ state, forecastSide, wager, onForecastSide, onWager, onSend }: DossierProps): React.JSX.Element {
   const pending = state.self.pending.forecast !== null
   return (
-    <div className="rail-content">
-      <div className="rail-number">01 <span>/ 08</span></div>
-      <h2>Where does<br /><em>the field lean?</em></h2>
-      <p className="rail-copy">Forecast the public endpoint. Your read stays sealed until every trace is ready.</p>
-      <ReadinessBar label="READY" count={count} accent="cyan" />
-      <div className="split-selector" role="group" aria-label="Forecast side">
-        <SideButton side="A" selected={forecastSide === 'A'} onClick={() => onForecastSide('A')} label="YES" />
-        <SideButton side="B" selected={forecastSide === 'B'} onClick={() => onForecastSide('B')} label="NO" />
+    <div className="dossier-content">
+      <h2 className="dossier-title">Which way<br /><em>do you lean?</em></h2>
+      <p className="dossier-copy">Declare the side you lean toward. Every lean goes public at the same time. Pledge 0–3 tokens; the minority earns twice its pledge.</p>
+      <div className="split-selector" role="group" aria-label="Your lean">
+        <SideButton side="A" selected={forecastSide === 'A'} onClick={() => onForecastSide('A')} label="LEAN" />
+        <SideButton side="B" selected={forecastSide === 'B'} onClick={() => onForecastSide('B')} label="LEAN" />
       </div>
-      <WagerScale value={wager} onChange={onWager} disabled={pending} label={pending ? 'WAGER SEALED' : 'PRIVATE WAGER'} />
-      {pending ? <p className="micro-note">FORECAST LOCKED / WAITING FOR THE FIELD</p> : null}
+      <WagerChips value={wager} onChange={onWager} disabled={pending} label={pending ? 'PLEDGE SEALED' : 'YOUR PLEDGE'} />
+      {pending ? <p className="micro-note">SEALED · WAITING FOR THE FLOOR</p> : null}
       <button className="action-button action-primary full-width" type="button" disabled={pending} onClick={() => onSend({ name: 'forecast.submit', payload: { side: toWireSide(forecastSide), wager } })}>
-        <span>{pending ? 'FORECAST SEALED' : 'LOCK FORECAST'}</span><span aria-hidden="true">↗</span>
+        {pending ? 'LEAN SEALED' : 'DECLARE YOUR LEAN'}
       </button>
     </div>
   )
 }
 
-function FinalAction({ state, finalSide, useHide, onFinalSide, onUseHide, onSend, wager }: ActionRailProps): React.JSX.Element {
-  const count = countsFor(state, 'final')
+function FinalAction({ state, finalSide, useHide, onFinalSide, onUseHide, onSend, wager }: DossierProps): React.JSX.Element {
   const pending = state.self.pending.final !== null
   const forecast = state.self.pending.forecast
   const hideAvailable = state.self.abilities.hide.status === 'available'
   return (
-    <div className="rail-content">
-      <div className="rail-number">02 <span>/ 08</span></div>
-      <h2>Final vote.<br /><em>No witnesses.</em></h2>
-      <p className="rail-copy">The forecast is dim now. Pick the side you will resolve on. This choice is local until the lock closes.</p>
-      <div className="local-label"><span className="local-mark" aria-hidden="true">◈</span> LOCAL · NOT PUBLIC</div>
-      <ReadinessBar label="FINAL READY" count={count} accent="rose" />
-      <div className="forecast-echo"><span>FORECAST</span><strong>{forecast === null ? '—' : fromWireSide(forecast.side)}</strong><span className="mono">WAGER {forecast?.wager ?? wager}</span></div>
-      <div className="split-selector final-selector" role="group" aria-label="Final side">
-        <SideButton side="A" selected={finalSide === 'A'} onClick={() => onFinalSide('A')} label="A / YES" />
-        <SideButton side="B" selected={finalSide === 'B'} onClick={() => onFinalSide('B')} label="B / NO" />
+    <div className="dossier-content">
+      <h2 className="dossier-title">Cast your<br /><em>true side.</em></h2>
+      <p className="dossier-copy">Every lean is public now. Your vote is not. Hide veils your side and pulls you out of the tally.</p>
+      <div className="forecast-echo"><span>YOUR LEAN</span><strong className={forecast === null ? '' : `side-${fromWireSide(forecast.side).toLowerCase()}`}>{forecast === null ? '—' : fromWireSide(forecast.side)}</strong><span className="mono">PLEDGE {forecast?.wager ?? wager}</span></div>
+      <div className="split-selector" role="group" aria-label="Final side">
+        <SideButton side="A" selected={finalSide === 'A'} onClick={() => onFinalSide('A')} label="COMMIT" />
+        <SideButton side="B" selected={finalSide === 'B'} onClick={() => onFinalSide('B')} label="COMMIT" />
       </div>
-      <WagerScale value={forecast?.wager ?? wager} onChange={() => undefined} disabled label="WAGER SEALED WITH FORECAST" />
       <button className={`ability-toggle ${useHide ? 'is-armed' : ''}`} type="button" disabled={!hideAvailable && !useHide} aria-pressed={useHide} onClick={() => onUseHide(!useHide)}>
-        <span><i className="ability-glyph glyph-hide" aria-hidden="true" /> HIDE SCARCITY KEY</span>
-        <strong>{useHide ? 'ARMED' : hideAvailable ? 'AVAILABLE' : 'SPENT'}</strong>
+        <span><i className="ability-glyph glyph-hide" aria-hidden="true" /> HIDE · LEAVE THE TALLY</span>
+        <strong>{useHide ? 'ARMED' : hideAvailable ? 'HELD' : 'SPENT'}</strong>
       </button>
       <button className="action-button action-primary full-width" type="button" disabled={pending} onClick={() => onSend({ name: 'final.submit', payload: { side: toWireSide(finalSide), useHide } })}>
-        <span>{pending ? 'FINAL SEALED' : 'LOCK FINAL'}</span><span aria-hidden="true">↗</span>
+        {pending ? 'VOTE SEALED' : 'SEAL FINAL VOTE'}
       </button>
     </div>
   )
 }
 
-function SwitchAction({ state, useSwitch, onUseSwitch, onSend }: ActionRailProps): React.JSX.Element {
-  const count = countsFor(state, 'switch')
-  const tallyValue = optionalTally(state, 'final') ?? { A: 6, B: 3 }
+function SwitchAction({ state, useSwitch, onUseSwitch, onSend }: DossierProps): React.JSX.Element {
+  const tallyValue = finalTallyFor(state) ?? { A: 0, B: 0 }
+  const veiled = Math.max(0, state.public.players.length - tallyValue.A - tallyValue.B)
   const pending = state.self.pending.switch !== null
   const available = state.self.abilities.switch.status === 'available'
   return (
-    <div className="rail-content switch-action">
-      <div className="rail-number">03 <span>/ 08</span></div>
-      <h2>Pre-switch<br /><em>tally.</em></h2>
-      <p className="rail-copy">The line moves to the tally. No identities. No wagers. The route is private until every seat locks.</p>
-      <ReadinessBar label="ROUTES LOCKED" count={count} accent="acid" />
-      <div className="tally-block" aria-label={`Pre-switch tally A ${tallyValue.A}, B ${tallyValue.B}`}>
+    <div className="dossier-content switch-action">
+      <h2 className="dossier-title">Hold,<br /><em>or turn?</em></h2>
+      <p className="dossier-copy">The tally counts sides, not names. Veiled seats are not in it. Everyone can turn. Choose fast.</p>
+      <div className="tally-block" aria-label={`Pre-switch tally A ${tallyValue.A}, B ${tallyValue.B}${veiled > 0 ? `, ${veiled} veiled` : ''}`}>
         <div className="tally-side tally-a"><span>A</span><strong>{tallyValue.A}</strong></div>
         <div className="tally-divider" aria-hidden="true">:</div>
         <div className="tally-side tally-b"><span>B</span><strong>{tallyValue.B}</strong></div>
       </div>
-      <div className="switch-prompt"><span className="private-route" aria-hidden="true">⌁</span><span>PRIVATE PHANTOM ROUTE</span><small>SIMULTANEOUS REVEAL</small></div>
+      {veiled > 0 ? <p className="micro-note">+{veiled} VEILED · NOT IN THE TALLY</p> : null}
       <div className="hold-switch" role="group" aria-label="Switch decision">
-        <button type="button" className={!useSwitch ? 'is-selected' : ''} onClick={() => onUseSwitch(false)} disabled={pending}>HOLD <small>STAY</small></button>
-        <button type="button" className={useSwitch ? 'is-selected is-switch' : ''} onClick={() => onUseSwitch(true)} disabled={pending || !available}>SWITCH <small>×1</small></button>
+        <button type="button" className={!useSwitch ? 'is-selected' : ''} onClick={() => onUseSwitch(false)} disabled={pending}>HOLD <small>STAY PUT</small></button>
+        <button type="button" className={useSwitch ? 'is-selected is-switch' : ''} onClick={() => onUseSwitch(true)} disabled={pending || !available}>SWITCH <small>ONCE PER MATCH</small></button>
       </div>
-      <button className="action-button action-acid full-width" type="button" disabled={pending} onClick={() => onSend({ name: 'switch.submit', payload: { useSwitch } })}>
-        <span>{pending ? 'SEALED' : 'LOCK ROUTE'}</span><span aria-hidden="true">↗</span>
+      <button className="action-button action-urgent full-width" type="button" disabled={pending} onClick={() => onSend({ name: 'switch.submit', payload: { useSwitch } })}>
+        {pending ? 'DECISION SEALED' : 'SEAL DECISION'}
       </button>
     </div>
   )
@@ -708,45 +971,37 @@ function SwitchAction({ state, useSwitch, onUseSwitch, onSend }: ActionRailProps
 
 function ReplayAction({ state, client }: { readonly state: SafeState; readonly client: SessionClientLike }): React.JSX.Element {
   const history = latestHistory(state)
-  const tallyValue = optionalTally(state, 'final') ?? { A: 3, B: 6 }
-  const winner = tallyValue.A < tallyValue.B ? 'A' : 'B'
   const ownResult = resultForPlayer(history, state.self.playerId)
   const demo = client instanceof DemoClient
   return (
-    <div className="rail-content replay-action">
-      <div className="rail-number">04 <span>/ 08</span></div>
-      <h2>Resolution<br /><em>drains the field.</em></h2>
-      <p className="rail-copy">Majority drains. The minority rule writes gold into the ledger. No identities are needed to score.</p>
-      <div className="resolution-tally">
-        <div className={`resolution-side ${winner === 'A' ? 'is-minority' : ''}`}><span>A</span><strong>{tallyValue.A}</strong><small>{winner === 'A' ? 'MINORITY' : 'MAJORITY'}</small></div>
-        <div className={`resolution-side ${winner === 'B' ? 'is-minority' : ''}`}><span>B</span><strong>{tallyValue.B}</strong><small>{winner === 'B' ? 'MINORITY' : 'MAJORITY'}</small></div>
-      </div>
+    <div className="dossier-content">
+      <h2 className="dossier-title">The verdict<br /><em>is read.</em></h2>
       <div className="score-transfer">
         <span>YOUR TRANSFER</span>
         <strong className={ownResult?.scoreGain && ownResult.scoreGain > 0 ? 'is-gain' : ''}>{ownResult?.scoreGain ? `+${ownResult.scoreGain}` : '+0'} <small>SCORE</small></strong>
       </div>
       {demo ? (
         <button className="action-button action-primary full-width" type="button" onClick={() => (client as DemoClient).advanceReplay()}>
-          <span>{state.public.resolvedHistory.length >= 8 ? 'OPEN FINAL RANKING' : 'NEXT TRACE'}</span><span aria-hidden="true">→</span>
+          {state.public.resolvedHistory.length >= TOTAL_ROUNDS ? 'OPEN FINAL RANKING' : 'NEXT ROUND'}
         </button>
-      ) : <div className="waiting-band">WAITING FOR NEXT SERVER STATE <span className="loading-tick" aria-hidden="true" /></div>}
+      ) : <div className="waiting-band">WAITING FOR THE NEXT ROUND <span className="loading-tick" aria-hidden="true" /></div>}
     </div>
   )
 }
 
 function FinishedAction({ state, client }: { readonly state: SafeState; readonly client: SessionClientLike }): React.JSX.Element {
-  const counter = roundCounterParts(state)
+  const completed = completedRoundsFor(state)
   return (
-    <div className="rail-content finished-action">
+    <div className="dossier-content finished-action">
       <div
-        className="rail-number finished-round-counter"
+        className="finished-round-counter"
         data-testid="finished-round-counter"
-        aria-label={`ROUND ${paddedRoundCounter(counter.completed)} / ${paddedRoundCounter(counter.total)}`}
+        aria-label={`ROUND ${paddedRoundCounter(completed)} / ${paddedRoundCounter(TOTAL_ROUNDS)}`}
       >
-        {paddedRoundCounter(counter.completed)} <span>/ {paddedRoundCounter(counter.total)}</span>
+        {paddedRoundCounter(completed)} <span>/ {paddedRoundCounter(TOTAL_ROUNDS)}</span>
       </div>
-      <h2>The fault is settled.</h2>
-      <p className="rail-copy">The full replay is open. Hidden scarcity keys are visible. Scores are ordered by score, then tokens.</p>
+      <h2 className="dossier-title">Session<br /><em>adjourned.</em></h2>
+      <p className="dossier-copy">The full chronicle is open. Every veil is lifted. Rank is by score, then tokens.</p>
       <div className="finished-stamp">MATCH<br />SEALED</div>
       {client instanceof DemoClient ? <button className="action-button action-secondary full-width" type="button" onClick={client.reset.bind(client)}>REPLAY DEMO</button> : null}
     </div>
@@ -761,50 +1016,116 @@ interface SideButtonProps {
 }
 
 function SideButton({ side, selected, label, onClick }: SideButtonProps): React.JSX.Element {
-  return <button type="button" className={`side-button side-${side.toLowerCase()} ${selected ? 'is-selected' : ''}`} aria-pressed={selected} onClick={onClick}><strong>{side}</strong><span>{label}</span></button>
-}
-
-function ReadinessBar({ label, count, accent }: { readonly label: string; readonly count: SubmissionCount; readonly accent: 'cyan' | 'rose' | 'acid' }): React.JSX.Element {
-  const percent = count.eligible === 0 ? 0 : Math.min(100, (count.submitted / count.eligible) * 100)
   return (
-    <div className="readiness">
-      <div className="readiness-label"><span>{label}</span><strong>{String(count.submitted).padStart(2, '0')} / {String(count.eligible).padStart(2, '0')}</strong></div>
-      <div className={`readiness-track readiness-${accent}`}><i style={{ width: `${percent}%` }} /></div>
-    </div>
+    <button type="button" className={`side-button side-${side.toLowerCase()} ${selected ? 'is-selected' : ''}`} aria-pressed={selected} onClick={onClick}>
+      <strong>{side}</strong><span>{label}</span>
+    </button>
   )
 }
 
-function WagerScale({ value, onChange, disabled, label }: { readonly value: number; readonly onChange: (value: number) => void; readonly disabled?: boolean; readonly label: string }): React.JSX.Element {
+function WagerChips({ value, onChange, disabled, label }: { readonly value: number; readonly onChange: (value: number) => void; readonly disabled?: boolean; readonly label: string }): React.JSX.Element {
   return (
-    <fieldset className="wager-scale" disabled={disabled}>
+    <fieldset className="wager-chips" disabled={disabled}>
       <legend>{label}</legend>
-      <div className="wager-ticks">
-        {[0, 1, 2, 3].map((tick) => <button key={tick} type="button" className={value === tick ? 'is-selected' : ''} aria-label={`Wager ${tick}`} aria-pressed={value === tick} onClick={() => onChange(tick)}>{tick}</button>)}
+      <div className="chip-row">
+        {[0, 1, 2, 3].map((tick) => (
+          <button key={tick} type="button" className={`chip ${value === tick ? 'is-selected' : ''}`} aria-label={`Pledge ${tick}`} aria-pressed={value === tick} onClick={() => onChange(tick)}>
+            {tick}
+          </button>
+        ))}
       </div>
-      <div className="wager-rule" aria-hidden="true"><i style={{ left: `${(value / 3) * 100}%` }} /></div>
-      <div className="wager-meta"><span>ZERO RISK</span><span>THREE TOKENS</span></div>
+      <div className="wager-meta"><span>HOLD BACK</span><span>FULL WEIGHT</span></div>
     </fieldset>
   )
 }
 
-function AbilityRail({ state }: { readonly state: SafeState }): React.JSX.Element {
-  const currentRoundNumber = state.public.currentRound?.round ?? state.public.resolvedHistory.length + 1
-  const hideUsedRound = state.public.resolvedHistory.find((history) => history.results.some((result) => result.playerId === state.self.playerId && result.abilities.hide.used))?.round
-  const switchUsedRound = state.public.resolvedHistory.find((history) => history.results.some((result) => result.playerId === state.self.playerId && result.abilities.switch.used))?.round
+function AbilityDock({ state }: { readonly state: SafeState }): React.JSX.Element {
   return (
-    <div className="ability-rail" aria-label="Ability status">
-      <div className="ability-heading"><span>ABILITY STATES</span><span className="mono">LOCAL</span></div>
-      <div className="ability-row"><span><i className="ability-glyph glyph-hide" aria-hidden="true" /> HIDE</span><strong>{statusForAbility(state.self.abilities.hide.status, state.self.pending.final?.useHide === true, hideUsedRound ?? currentRoundNumber)}</strong></div>
-      <div className="ability-row"><span><i className="ability-glyph glyph-switch" aria-hidden="true" /> SWITCH</span><strong>{statusForAbility(state.self.abilities.switch.status, state.self.pending.switch?.useSwitch === true, switchUsedRound ?? currentRoundNumber)}</strong></div>
+    <div className="ability-dock" aria-label="Ability status">
+      <div className="ability-heading"><span>ONE-USE POWERS</span></div>
+      <div className="ability-row"><span><i className="ability-glyph glyph-hide" aria-hidden="true" /> HIDE</span><strong>{statusForAbility(state.self.abilities.hide.status, state.self.pending.final?.useHide === true)}</strong></div>
+      <div className="ability-row"><span><i className="ability-glyph glyph-switch" aria-hidden="true" /> SWITCH</span><strong>{statusForAbility(state.self.abilities.switch.status, state.self.pending.switch?.useSwitch === true)}</strong></div>
     </div>
   )
 }
 
-function BottomLedger({ state, activeTab }: { readonly state: SafeState; readonly activeTab: Tab }): React.JSX.Element {
+/* ------------------------------------------------------------------ */
+/* Verdict overlay                                                     */
+/* ------------------------------------------------------------------ */
+
+interface VerdictOverlayProps {
+  readonly state: SafeState
+  readonly history: ResolvedRoundHistory
+  readonly onContinue: () => void
+}
+
+function VerdictOverlay({ state, history, onContinue }: VerdictOverlayProps): React.JSX.Element {
+  const minority = minoritySideFor(history)
+  const tallyValue = resolvedTallyFor(history)
+  const ownResult = resultForPlayer(history, state.self.playerId)
+  const continueRef = useRef(onContinue)
+  continueRef.current = onContinue
+
+  useEffect(() => {
+    const timer = setTimeout(() => continueRef.current(), VERDICT_AUTO_MS)
+    return () => clearTimeout(timer)
+  }, [history.round])
+
   return (
-    <section className={`bottom-ledger ledger-${activeTab}`} aria-label="Standings and public history">
+    <div className="verdict-overlay" role="dialog" aria-modal="true" aria-labelledby="verdict-title">
+      <div className="verdict-card">
+        <p className="verdict-kicker">ROUND {String(history.round).padStart(2, '0')} · VERDICT</p>
+        <h2 id="verdict-title" className={`verdict-title side-${minority.toLowerCase()}`}>
+          The minority is <em>side {minority}.</em>
+        </h2>
+        <div className="verdict-tally" aria-label={`Resolved tally A ${tallyValue.a}, B ${tallyValue.b}${tallyValue.hidden > 0 ? `, ${tallyValue.hidden} veiled` : ''}`}>
+          <span className="tally-a">{tallyValue.a} <small>A</small></span>
+          <span className="tally-sep" aria-hidden="true">:</span>
+          <span className="tally-b">{tallyValue.b} <small>B</small></span>
+          {tallyValue.hidden > 0 ? <span className="tally-hidden">+{tallyValue.hidden} VEILED</span> : null}
+        </div>
+        <div className="verdict-seats">
+          {history.results.map((result) => {
+            const side = result.effectiveSide === 'hidden' ? null : fromWireSide(result.effectiveSide)
+            const self = result.playerId === state.self.playerId
+            return (
+              <div key={result.playerId} className={`verdict-seat ${self ? 'is-self' : ''} ${side === 'A' ? 'on-a' : side === 'B' ? 'on-b' : 'is-hidden'}`}>
+                <span className="verdict-seat-name">{nameParts(displayNameFor(state.public.players, result.playerId)).primary}</span>
+                <span className="verdict-seat-side">{side ?? 'VEILED'}</span>
+                <span className="verdict-seat-gain">{result.scoreGain > 0 ? `+${result.scoreGain}` : '·'}</span>
+                <span className="verdict-seat-flags">
+                  {result.abilities.switch.used ? <i title="Switched">⇄</i> : null}
+                  {result.abilities.hide.used ? <i title="Hid">◒</i> : null}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+        {ownResult !== undefined ? (
+          <div className="verdict-own">
+            <span>YOU PLEDGED {ownResult.forecast.wager}</span>
+            <strong className={ownResult.scoreGain > 0 ? 'is-gain' : ''}>{ownResult.scoreGain > 0 ? `+${ownResult.scoreGain} SCORE` : 'NO SCORE'}</strong>
+            <span>{ownResult.tokens} TOKENS LEFT</span>
+          </div>
+        ) : null}
+        <button className="action-button action-primary full-width" type="button" onClick={onContinue}>
+          CONTINUE
+        </button>
+        <div className="verdict-progress" aria-hidden="true"><i key={history.round} /></div>
+      </div>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Ledgers                                                             */
+/* ------------------------------------------------------------------ */
+
+function BottomLedgers({ state, activeTab }: { readonly state: SafeState; readonly activeTab: Tab }): React.JSX.Element {
+  return (
+    <section className={`bottom-ledgers ledger-${activeTab}`} aria-label="Standings and public history">
       <StandingsLedger state={state} />
-      <HistoryLedger state={state} />
+      <ChronicleLedger state={state} />
     </section>
   )
 }
@@ -817,7 +1138,7 @@ function StandingsLedger({ state }: { readonly state: SafeState }): React.JSX.El
   const standings = standingsFor(state)
   return (
     <div className="standings-ledger">
-      <div className="ledger-title"><span>RANK / SCORE</span><strong>{state.phase.kind === 'finished' ? 'FINAL RANKING' : 'LIVE STANDINGS'}</strong></div>
+      <div className="ledger-title"><span>THE LEDGER</span><strong>{state.phase.kind === 'finished' ? 'FINAL RANKING' : 'LIVE STANDINGS'}</strong></div>
       {standings === null ? (
         <div className="ranking-status" role="status">
           {state.phase.kind === 'finished' ? 'CALCULATING FINAL RANKING…' : 'CALCULATING STANDINGS…'}
@@ -827,7 +1148,7 @@ function StandingsLedger({ state }: { readonly state: SafeState }): React.JSX.El
           {standings.map((standing) => (
             <div
               key={standing.playerId}
-              className={`standing-line ${standing.playerId === state.self.playerId ? 'is-self' : ''}`}
+              className={`standing-line ${standing.playerId === state.self.playerId ? 'is-self' : ''} ${standing.rank === 1 ? 'is-first' : ''}`}
               data-testid="standing-row"
               data-player-id={standing.playerId}
               data-rank={String(standing.rank)}
@@ -843,7 +1164,7 @@ function StandingsLedger({ state }: { readonly state: SafeState }): React.JSX.El
   )
 }
 
-function HistoryLedger({ state }: { readonly state: SafeState }): React.JSX.Element {
+function ChronicleLedger({ state }: { readonly state: SafeState }): React.JSX.Element {
   const history = state.public.resolvedHistory
   const ranking = standingsFor(state)
   const players = ranking === null
@@ -853,14 +1174,14 @@ function HistoryLedger({ state }: { readonly state: SafeState }): React.JSX.Elem
       .filter((player): player is PublicPlayer => player !== undefined)
   const rounds = Array.from({ length: TOTAL_ROUNDS }, (_, index) => index + 1)
   return (
-    <div className="history-ledger">
-      <div className="ledger-title"><span>PUBLIC REPLAY / MATRIX</span><strong>{history.length ? `${String(history.length).padStart(2, '0')} ROUNDS LOGGED` : 'NO ROUNDS LOGGED'}</strong></div>
-      <div className="history-table-wrap">
-        <table className="history-table">
+    <div className="chronicle-ledger">
+      <div className="ledger-title"><span>THE CHRONICLE</span><strong>{history.length ? `${String(history.length).padStart(2, '0')} ROUNDS ON RECORD` : 'NO ROUNDS ON RECORD'}</strong></div>
+      <div className="chronicle-table-wrap">
+        <table className="chronicle-table">
           <thead>
             <tr>
               <th>RANK</th>
-              <th>TRACE</th>
+              <th>SEAT</th>
               {rounds.map((round) => <th key={round}>R{String(round).padStart(2, '0')}</th>)}
             </tr>
           </thead>
@@ -875,22 +1196,22 @@ function HistoryLedger({ state }: { readonly state: SafeState }): React.JSX.Elem
                   data-player-id={player.playerId}
                   data-rank={String(standing?.rank ?? index + 1)}
                 >
-                  <td className="history-rank">{String(standing?.rank ?? index + 1).padStart(2, '0')}</td>
-                  <td className="history-player">{displayNameFor(state.public.players, player.playerId)}</td>
+                  <td className="chronicle-rank">{String(standing?.rank ?? index + 1).padStart(2, '0')}</td>
+                  <td className="chronicle-player">{displayNameFor(state.public.players, player.playerId)}</td>
                   {rounds.map((roundNumber) => {
                     const round = history.find((candidate) => candidate.round === roundNumber)
                     const result = round?.results.find((candidate) => candidate.playerId === player.playerId)
                     const side = result === undefined
                       ? '—'
                       : result.effectiveSide === 'hidden'
-                        ? 'HID'
+                        ? 'VEIL'
                         : fromWireSide(result.effectiveSide)
                     const score = result === undefined ? '' : result.scoreGain > 0 ? ` +${result.scoreGain}` : ' 0'
                     const detail = result === undefined
                       ? `Round ${roundNumber} not resolved`
-                      : `Round ${roundNumber}: forecast ${fromWireSide(result.forecast.side)}, ${side}, wager ${result.forecast.wager}, score${score}, ${result.tokens} tokens`
+                      : `Round ${roundNumber}: lean ${fromWireSide(result.forecast.side)}, ${side}, pledge ${result.forecast.wager}, score${score}, ${result.tokens} tokens`
                     return (
-                      <td key={`${player.playerId}-${roundNumber}`} className={side === 'A' ? 'cell-a' : side === 'B' ? 'cell-b' : side === 'HID' ? 'cell-hidden' : result?.scoreGain ? 'cell-gold' : ''} title={detail}>
+                      <td key={`${player.playerId}-${roundNumber}`} className={side === 'A' ? 'cell-a' : side === 'B' ? 'cell-b' : side === 'VEIL' ? 'cell-hidden' : result?.scoreGain ? 'cell-gold' : ''} title={detail}>
                         {side}{score}
                       </td>
                     )
@@ -899,7 +1220,7 @@ function HistoryLedger({ state }: { readonly state: SafeState }): React.JSX.Elem
               )
             })}
             {players.length === 0 ? (
-              <tr className="empty-row"><td colSpan={2 + TOTAL_ROUNDS}>History opens after the first resolution.</td></tr>
+              <tr className="empty-row"><td colSpan={2 + TOTAL_ROUNDS}>The chronicle opens after the first verdict.</td></tr>
             ) : null}
           </tbody>
         </table>

@@ -205,6 +205,8 @@ export function buildSafeState(
     phase: {
       phaseId: source.phaseId,
       kind: phaseKind,
+      ...(source.phaseDeadline === undefined ? {} : { deadline: source.phaseDeadline }),
+      ...(source.phaseDurationMs === undefined ? {} : { durationMs: source.phaseDurationMs }),
     },
     public: {
       players: publicPlayers(source.seats, source.game),

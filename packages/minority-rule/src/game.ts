@@ -167,7 +167,11 @@ function completedForecastTally(state: GameState): Tally {
 }
 
 function completedFinalTally(state: GameState): Tally {
-  return tallySides(state.players.map((player) => player.finalSide as Side))
+  return tallySides(
+    state.players
+      .filter((player) => !player.hideUsedThisRound)
+      .map((player) => player.finalSide as Side),
+  )
 }
 
 function resolvedSide(player: PlayerState): Side {

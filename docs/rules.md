@@ -30,9 +30,11 @@ Each round has these phases. Phase changes are server-controlled.
    one-use-per-match action.
 3. **Pre-Switch tally.** After the final choices are closed, the server
    computes the aggregate A/B tally from the submitted final sides, before any
-   Switch action. This is the only tally shown before resolution. It contains
-   counts only; it does not reveal a seat's final side or wager. There is no
-   live post-Switch tally.
+   Switch action. A seat that used Hide this round is **not counted** in the
+   pre-Switch tally; the tally can therefore sum to fewer than nine. This is
+   the only tally shown before resolution. It contains counts only; it does
+   not reveal a seat's final side or wager. There is no live post-Switch
+   tally.
 4. **Switch.** Each seat may secretly use Switch at most once in the match.
    Switch changes that seat's final side to the other side. All Switch
    decisions are collected secretly and applied simultaneously. A seat cannot
@@ -83,9 +85,10 @@ The resolved round view makes these values public for every seat:
 - whether Hide was used; and
 - effective final side, unless Hide redacts it.
 
-Hide redacts **only the effective final side** for that seat. It does not hide
-the wager, score gain, token balance, forecast, Switch usage, Hide usage, or
-any other resolved value. The redacted side remains unavailable in normal
+Hide has two effects: it removes the seat from the pre-Switch tally for that
+round, and it redacts **the effective final side** for that seat after
+resolution. It does not hide the wager, score gain, token balance, forecast,
+Switch usage, Hide usage, or any other resolved value. The redacted side remains unavailable in normal
 round replay until the match finishes. When the match finishes, a full replay
 may reveal every previously hidden effective final side.
 

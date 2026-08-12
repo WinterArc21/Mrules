@@ -133,6 +133,10 @@ export interface SafeState {
   readonly phase: {
     readonly phaseId: string
     readonly kind: PhaseKind
+    /** Epoch milliseconds when the server closes this phase, if it is timed. */
+    readonly deadline?: number
+    /** Full duration of this phase in milliseconds, if it is timed. */
+    readonly durationMs?: number
   }
   readonly public: PublicProjection
   readonly self: ViewerSelfProjection

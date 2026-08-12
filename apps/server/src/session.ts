@@ -150,6 +150,9 @@ export class Session {
   public readonly hostPlayerId: string
 
   private readonly phaseTimeoutMs: number
+  private readonly phaseDurationsMs: { readonly forecast?: number; readonly final?: number; readonly switch?: number }
+  private phaseDeadline: number | undefined
+  private phaseDurationMs: number | undefined
   private readonly botDelayMs: number
   private readonly seed: string | number
   private readonly seats: SessionSeat[]
@@ -175,6 +178,7 @@ export class Session {
     this.id = code
     this.code = code
     this.phaseTimeoutMs = options.phaseTimeoutMs ?? DEFAULT_PHASE_TIMEOUT_MS
+    this.phaseDurationsMs = options.phaseDurationsMs ?? {}
     this.botDelayMs = options.botDelayMs ?? DEFAULT_BOT_DELAY_MS
     this.seed = options.seed ?? code
 
@@ -412,6 +416,8 @@ export class Session {
       revision: this.revision,
       phaseId: this.phaseId,
       phaseKind: this.phaseKind(),
+      phaseDeadline: this.phaseDeadline,
+      phaseDurationMs: this.phaseDurationMs,
       seats: this.seats,
       game: this.game,
       pendingWagers: this.pendingWagers,
@@ -654,8 +660,14 @@ export class Session {
       this.phaseTimer = undefined
     }
     if (this.game === undefined || this.game.phase === 'finished') {
+      this.phaseDeadline = undefined
+      this.phaseDurationMs = undefined
       return
     }
+
+    const durationMs = this.phaseDurationsMs[this.game.phase] ?? this.phaseTimeoutMs
+    this.phaseDurationMs = durationMs
+    this.phaseDeadline = Date.now() + durationMs
 
     const expectedPhaseId = this.phaseId
     this.phaseTimer = setTimeout(() => {
@@ -676,7 +688,7 @@ export class Session {
           this.commitRuleStateLocked(previous, result.state, result.events)
         }
       })
-    }, this.phaseTimeoutMs)
+    }, durationMs)
   }
 
   private scheduleBotsLocked(): void {
